@@ -1,0 +1,9 @@
+{
+  "appName": "Vesper",
+  "bundleId": "com.atelierastra.vesper",
+  "androidPackage": "com.atelierastra.vesper",
+  "tagline": "Self-hosted music & music videos",
+  "defaultLanUrl": "http://192.168.0.22:8096",
+  "defaultTailscaleUrl": "http://100.79.4.107:8096",
+  "defaultStorageCapMB": 10240
+}

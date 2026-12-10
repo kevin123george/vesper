@@ -1,0 +1,30 @@
+# macOS & Swift
+.DS_Store
+macos/.build/
+macos/build/
+macos/.swiftpm/
+
+# Node / Bun / Expo / Android
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/android/app/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets & local runtime state
+*.env
+.env*
+!*.env.example
+*.db
+*.sqlite
+*.part
