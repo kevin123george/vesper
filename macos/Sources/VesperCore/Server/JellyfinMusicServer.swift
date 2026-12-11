@@ -113,13 +113,14 @@ public actor JellyfinMusicServer: MusicServer {
         } catch let err as MusicServerError {
             throw err
         } catch {
-            throw MusicServerError.unreachable(host)
+            throw MusicServerError.unreachable("\(host) (\(error.localizedDescription))")
         }
     }
 
     public func ping(serverURL: String) async throws -> ServerInfo {
         let base = try normalizedBase(serverURL)
-        let req = try makeRequest(base: base, path: "/System/Info/Public")
+        var req = try makeRequest(base: base, path: "/System/Info/Public")
+        req.timeoutInterval = 2.5
         let (data, http) = try await send(req)
         guard (200..<300).contains(http.statusCode) else {
             throw MusicServerError.serverError(http.statusCode, "Public info failed")

@@ -492,6 +492,9 @@ function VesperAppContent() {
       const target = await resolvePreferredURL();
       const jf = new JellyfinMusicServer();
       const auth = await jf.login(target.url, username, password);
+      await dbRef.current?.clearLibraryData();
+      setCurrentTrack(null);
+      setQueue([]);
       serverRef.current = jf;
       setSession(auth);
       setActiveRouteLabel(target.label);

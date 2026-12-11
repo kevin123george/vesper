@@ -142,6 +142,21 @@ export class LocalDatabase {
     `);
   }
 
+  async clearLibraryData(): Promise<void> {
+    await this.db.execAsync(`
+      DELETE FROM playlist_tracks;
+      DELETE FROM playlists;
+      DELETE FROM tracks;
+      DELETE FROM albums;
+      DELETE FROM artists;
+      DELETE FROM music_videos;
+      DELETE FROM lyrics;
+      DELETE FROM downloads;
+      DELETE FROM outbox;
+      DELETE FROM kv_state WHERE key = 'playback_snapshot';
+    `);
+  }
+
   async mergeSnapshot(snapshot: LibrarySnapshot): Promise<void> {
     for (const a of snapshot.artists) {
       await this.db.runAsync(

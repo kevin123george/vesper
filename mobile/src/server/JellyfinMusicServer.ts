@@ -82,13 +82,17 @@ export class JellyfinMusicServer implements MusicServer {
     base: string,
     path: string,
     init: RequestInit = {},
-    token?: string
+    token?: string,
+    timeoutMs = 10_000
   ): Promise<T> {
     const url = `${base}${path}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
     try {
       res = await fetch(url, {
         ...init,
+        signal: controller.signal,
         headers: {
           Accept: "application/json",
           "Content-Type": "application/json",
@@ -96,11 +100,14 @@ export class JellyfinMusicServer implements MusicServer {
           ...(init.headers ?? {})
         }
       });
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
       throw new MusicServerError(
         "UNREACHABLE",
-        `Could not reach server at ${base}. Check LAN or Tailscale connection.`
+        `Could not reach server at ${base}${detail}. Check LAN or Tailscale connection.`
       );
+    } finally {
+      clearTimeout(timer);
     }
     if (res.status === 401 || res.status === 403) {
       throw new MusicServerError(
@@ -129,7 +136,10 @@ export class JellyfinMusicServer implements MusicServer {
     const base = this.normalizeBase(serverURL);
     const data = await this.requestJSON<{ ServerName?: string; Version?: string; Id?: string }>(
       base,
-      "/System/Info/Public"
+      "/System/Info/Public",
+      {},
+      undefined,
+      3000
     );
     return {
       serverName: data.ServerName ?? "Jellyfin",

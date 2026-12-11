@@ -162,6 +162,23 @@ public actor LocalDatabase {
 
     // MARK: - Library Save / Query
 
+    public func clearLibraryData() throws {
+        try exec("""
+        BEGIN IMMEDIATE TRANSACTION;
+        DELETE FROM playlist_tracks;
+        DELETE FROM playlists;
+        DELETE FROM tracks;
+        DELETE FROM albums;
+        DELETE FROM artists;
+        DELETE FROM music_videos;
+        DELETE FROM lyrics;
+        DELETE FROM downloads;
+        DELETE FROM outbox;
+        DELETE FROM kv_state WHERE key = 'playback_snapshot';
+        COMMIT;
+        """)
+    }
+
     public func mergeSnapshot(_ snapshot: LibrarySnapshot) throws {
         try exec("BEGIN IMMEDIATE TRANSACTION;")
         do {

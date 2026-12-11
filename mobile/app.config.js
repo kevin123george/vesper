@@ -1,15 +1,27 @@
+const { withAndroidManifest } = require("@expo/config-plugins");
 const brand = require("../config/brand.json");
 
-module.exports = {
+function withCleartextTraffic(config) {
+  return withAndroidManifest(config, (cfg) => {
+    const app = cfg.modResults.manifest.application?.[0];
+    if (app && app.$) {
+      app.$["android:usesCleartextTraffic"] = "true";
+    }
+    return cfg;
+  });
+}
+
+const baseConfig = {
   name: brand.appName,
   slug: brand.appName.toLowerCase(),
-  version: "1.0.0",
+  version: "1.0.1",
   orientation: "default",
   userInterfaceStyle: "dark",
   backgroundColor: "#090C13",
   newArchEnabled: false,
   android: {
     package: brand.androidPackage,
+    versionCode: 2,
     adaptiveIcon: {
       backgroundColor: "#090C13"
     },
@@ -23,3 +35,5 @@ module.exports = {
   },
   plugins: ["expo-sqlite", "expo-secure-store", "expo-video"]
 };
+
+module.exports = withCleartextTraffic(baseConfig);

@@ -313,6 +313,7 @@ public final class VesperStore {
         serverURLInput = resolved.url
         do {
             let sess = try await jf.login(serverURL: resolved.url, username: usernameInput, password: passwordInput)
+            try? await database.clearLibraryData()
             self.server = jf
             self.session = sess
             self.activeRouteLabel = resolved.routeLabel
