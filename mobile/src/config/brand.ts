@@ -5,7 +5,7 @@
 export const APP_BRAND = {
   appName: "Vesper",
   androidPackage: "com.atelierastra.vesper",
-  clientVersion: "1.0.0",
+  clientVersion: "1.0.2",
   tagline: "Self-hosted music & music videos",
   defaultLanUrl: "http://192.168.0.22:8096",
   defaultTailscaleUrl: "http://100.79.4.107:8096",

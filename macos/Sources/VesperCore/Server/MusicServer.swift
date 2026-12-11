@@ -14,6 +14,7 @@ public protocol MusicServer: Sendable {
     func videoURL(videoId: String, startTimeTicks: Int64) async throws -> URL
     func downloadURL(trackId: String) async throws -> URL
     func coverURL(itemId: String, tag: String?, maxWidth: Int) async -> URL?
+    func mediaHTTPHeaders() async -> [String: String]
     func lyrics(trackId: String) async throws -> [LyricLine]
 
     func createPlaylist(name: String, trackIds: [String]) async throws -> Playlist
@@ -27,4 +28,8 @@ public protocol MusicServer: Sendable {
 
     /// Replays offline outbox operations in chronological order (later timestamp wins) and returns updated library state.
     func sync(operations: [OutboxOperation], since: Date?) async throws -> SyncResult
+}
+
+public extension MusicServer {
+    func mediaHTTPHeaders() async -> [String: String] { [:] }
 }

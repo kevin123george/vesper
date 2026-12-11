@@ -299,12 +299,12 @@ public actor JellyfinMusicServer: MusicServer {
         comps.queryItems = [
             URLQueryItem(name: "UserId", value: sess.userId),
             URLQueryItem(name: "DeviceId", value: deviceId),
-            URLQueryItem(name: "Container", value: "m4a,aac,mp3,flac,opus,ogg"),
+            URLQueryItem(name: "Container", value: "m4a,mp4,aac,mp3,flac,opus,ogg"),
             URLQueryItem(name: "AudioCodec", value: "aac"),
             URLQueryItem(name: "TranscodingContainer", value: "ts"),
             URLQueryItem(name: "TranscodingProtocol", value: "hls"),
             URLQueryItem(name: "MaxStreamingBitrate", value: "320000"),
-            URLQueryItem(name: "api_key", value: sess.accessToken)
+            URLQueryItem(name: "ApiKey", value: sess.accessToken)
         ]
         guard let url = comps.url else { throw MusicServerError.invalidURL(sess.serverURL) }
         return url
@@ -323,7 +323,7 @@ public actor JellyfinMusicServer: MusicServer {
             URLQueryItem(name: "StartTimeTicks", value: String(max(0, startTimeTicks))),
             URLQueryItem(name: "TranscodingMaxAudioChannels", value: "2"),
             URLQueryItem(name: "SegmentContainer", value: "ts"),
-            URLQueryItem(name: "api_key", value: sess.accessToken)
+            URLQueryItem(name: "ApiKey", value: sess.accessToken)
         ]
         guard let url = comps.url else { throw MusicServerError.invalidURL(sess.serverURL) }
         return url
@@ -334,7 +334,7 @@ public actor JellyfinMusicServer: MusicServer {
         guard var comps = URLComponents(string: "\(sess.serverURL)/Items/\(trackId)/Download") else {
             throw MusicServerError.invalidURL(sess.serverURL)
         }
-        comps.queryItems = [URLQueryItem(name: "api_key", value: sess.accessToken)]
+        comps.queryItems = [URLQueryItem(name: "ApiKey", value: sess.accessToken)]
         guard let url = comps.url else { throw MusicServerError.invalidURL(sess.serverURL) }
         return url
     }
@@ -347,13 +347,18 @@ public actor JellyfinMusicServer: MusicServer {
         var items = [
             URLQueryItem(name: "maxWidth", value: String(maxWidth)),
             URLQueryItem(name: "quality", value: "90"),
-            URLQueryItem(name: "api_key", value: sess.accessToken)
+            URLQueryItem(name: "ApiKey", value: sess.accessToken)
         ]
         if let tag, !tag.isEmpty {
             items.append(URLQueryItem(name: "tag", value: tag))
         }
         comps.queryItems = items
         return comps.url
+    }
+
+    public func mediaHTTPHeaders() async -> [String: String] {
+        guard let sess = currentSession else { return [:] }
+        return ["Authorization": authHeader(token: sess.accessToken)]
     }
 
     public func lyrics(trackId: String) async throws -> [LyricLine] {

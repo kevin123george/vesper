@@ -40,12 +40,15 @@ public final class PlaybackEngine: ObservableObject {
     public let videoPlayer = AVPlayer()
 
     private var urlResolver: (@Sendable (Track, PlaybackMode, Double) async throws -> URL)?
+    private var httpHeadersResolver: (@Sendable () async -> [String: String])?
     private var onTrackPlayed: (@Sendable (Track) -> Void)?
     private var onStatePersist: (@Sendable (PlaybackSnapshot) -> Void)?
 
     private var timeObserver: Any?
     private var videoTimeObserver: Any?
     private let itemEndObserverBox = NotificationTokenBox()
+    private let itemFailObserverBox = NotificationTokenBox()
+    private var itemStatusObservation: NSKeyValueObservation?
     private var sleepTimerTask: Task<Void, Never>?
     private var preloadedNextTrackId: String?
     private var isHeadless: Bool
@@ -72,12 +75,35 @@ public final class PlaybackEngine: ObservableObject {
 
     public func configure(
         urlResolver: @escaping @Sendable (Track, PlaybackMode, Double) async throws -> URL,
+        httpHeadersResolver: (@Sendable () async -> [String: String])? = nil,
         onTrackPlayed: @escaping @Sendable (Track) -> Void,
         onStatePersist: @escaping @Sendable (PlaybackSnapshot) -> Void
     ) {
         self.urlResolver = urlResolver
+        self.httpHeadersResolver = httpHeadersResolver
         self.onTrackPlayed = onTrackPlayed
         self.onStatePersist = onStatePersist
+    }
+
+    private func makePlayerItem(url: URL) async -> AVPlayerItem {
+        if !url.isFileURL, let headers = await httpHeadersResolver?(), !headers.isEmpty {
+            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            return AVPlayerItem(asset: asset)
+        }
+        return AVPlayerItem(url: url)
+    }
+
+    private func observeItemStatus(_ item: AVPlayerItem) {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            let msg = observed.error?.localizedDescription ?? "Stream failed to load."
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.lastPlaybackError = "Playback failed: \(msg)"
+                self.isPlaying = false
+            }
+        }
     }
 
     // MARK: - Queue & Playback Control
@@ -209,7 +235,8 @@ public final class PlaybackEngine: ObservableObject {
             do {
                 guard let urlResolver else { return }
                 let videoURL = try await urlResolver(track, .video, preservedSeconds)
-                let item = AVPlayerItem(url: videoURL)
+                let item = await makePlayerItem(url: videoURL)
+                observeItemStatus(item)
                 videoPlayer.replaceCurrentItem(with: item)
                 if preservedSeconds > 0.1 {
                     let target = CMTime(seconds: preservedSeconds, preferredTimescale: 600)
@@ -278,7 +305,8 @@ public final class PlaybackEngine: ObservableObject {
         guard let track = currentTrack, let urlResolver else { return }
         do {
             let url = try await urlResolver(track, .audio, 0)
-            let item = AVPlayerItem(url: url)
+            let item = await makePlayerItem(url: url)
+            observeItemStatus(item)
             audioPlayer.removeAllItems()
             preloadedNextTrackId = nil
             audioPlayer.insert(item, after: nil)
@@ -315,7 +343,7 @@ public final class PlaybackEngine: ObservableObject {
         guard preloadedNextTrackId != nextTrack.id else { return }
         do {
             let nextURL = try await urlResolver(nextTrack, .audio, 0)
-            let nextItem = AVPlayerItem(url: nextURL)
+            let nextItem = await makePlayerItem(url: nextURL)
             if audioPlayer.items().count < 2 {
                 audioPlayer.insert(nextItem, after: audioPlayer.items().last)
                 preloadedNextTrackId = nextTrack.id
@@ -357,6 +385,17 @@ public final class PlaybackEngine: ObservableObject {
             guard let finishedItem = note.object as? AVPlayerItem else { return }
             Task { @MainActor [weak self] in
                 await self?.handleItemFinished(finishedItem)
+            }
+        }
+        itemFailObserverBox.token = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let err = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            Task { @MainActor [weak self] in
+                self?.lastPlaybackError = "Playback interrupted: \(err ?? "Stream error")"
+                self?.isPlaying = false
             }
         }
     }

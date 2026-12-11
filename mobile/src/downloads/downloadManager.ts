@@ -143,7 +143,7 @@ export class DownloadManager {
   async downloadTrack(
     track: Track,
     remoteURL: string,
-    opts?: { abortAfterBytes?: number }
+    opts?: { abortAfterBytes?: number; headers?: Record<string, string> }
   ): Promise<DownloadRecord> {
     await this.fs.ensureDir();
     const finalUri = this.finalUri(track.id, track.fileExtension);
@@ -169,7 +169,7 @@ export class DownloadManager {
     const partInfo = await this.fs.getInfo(partUri);
     const existingOffset = partInfo.exists ? partInfo.size : 0;
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(opts?.headers ?? {}) };
     if (existingOffset > 0) {
       headers.Range = `bytes=${existingOffset}-`;
     }

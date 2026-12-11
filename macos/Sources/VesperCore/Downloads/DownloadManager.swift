@@ -106,6 +106,7 @@ public actor DownloadManager {
     public func downloadTrack(
         _ track: Track,
         from remoteURL: URL,
+        headers: [String: String] = [:],
         abortAfterBytes: Int64? = nil
     ) async throws -> DownloadRecord {
         let finalURL = finalFileURL(trackId: track.id, ext: track.fileExtension)
@@ -130,7 +131,7 @@ public actor DownloadManager {
         }
 
         let task = Task<DownloadRecord, Error> {
-            try await performDownload(track: track, remoteURL: remoteURL, abortAfterBytes: abortAfterBytes)
+            try await performDownload(track: track, remoteURL: remoteURL, headers: headers, abortAfterBytes: abortAfterBytes)
         }
         activeTasks[track.id] = task
         defer { activeTasks.removeValue(forKey: track.id) }
@@ -140,6 +141,7 @@ public actor DownloadManager {
     private func performDownload(
         track: Track,
         remoteURL: URL,
+        headers: [String: String],
         abortAfterBytes: Int64?
     ) async throws -> DownloadRecord {
         let partURL = partFileURL(trackId: track.id)
@@ -155,6 +157,9 @@ public actor DownloadManager {
 
         var request = URLRequest(url: remoteURL)
         request.httpMethod = "GET"
+        for (k, v) in headers {
+            request.setValue(v, forHTTPHeaderField: k)
+        }
         if existingOffset > 0 {
             request.setValue("bytes=\(existingOffset)-", forHTTPHeaderField: "Range")
         }

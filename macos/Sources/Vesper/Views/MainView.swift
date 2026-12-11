@@ -21,25 +21,14 @@ struct NativeVideoView: NSViewRepresentable {
 
 public struct MainView: View {
     @Bindable var store: VesperStore
-    @ObservedObject var playback: PlaybackEngine
 
     public init(store: VesperStore) {
         self.store = store
-        self.playback = store.playback
-    }
-
-    private var ambientColors: [Color] {
-        let seed = playback.currentTrack?.albumTitle ?? store.albums.first?.title ?? AppBrand.appName
-        return VesperTheme.palette(for: seed)
     }
 
     public var body: some View {
         ZStack {
-            VesperBackdropView(
-                primaryGlow: ambientColors[0],
-                secondaryGlow: ambientColors[1],
-                isPlaying: playback.isPlaying
-            )
+            BackdropContainerView(store: store, playback: store.playback)
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -55,22 +44,20 @@ public struct MainView: View {
                             mainContent
                             if store.showLyricsPanel {
                                 Rectangle().fill(VesperTheme.border).frame(width: 1)
-                                lyricsDrawer.frame(width: 292)
+                                LyricsDrawerView(store: store, playback: store.playback).frame(width: 292)
                             }
                             if store.showQueuePanel {
                                 Rectangle().fill(VesperTheme.border).frame(width: 1)
-                                queueDrawer.frame(width: 292)
+                                QueueDrawerView(store: store, playback: store.playback).frame(width: 292)
                             }
                         }
 
-                        if playback.mode == .video, let track = playback.currentTrack {
-                            videoOverlay(track: track)
-                        }
+                        VideoOverlayContainerView(store: store, playback: store.playback)
                     }
                 }
 
-                // Floating Liquid Glass Transport Dock
-                transportDock
+                // Floating Liquid Glass Transport Dock (isolated observer for 0.25s time ticks)
+                TransportDockView(store: store, playback: store.playback)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
                     .padding(.top, 6)
@@ -117,7 +104,7 @@ public struct MainView: View {
                             "Downloads",
                             icon: "arrow.down.circle.fill",
                             section: .downloads,
-                            badge: "\(store.downloads.values.filter { $0.status == .completed }.count)"
+                            badge: "\(store.completedDownloadCount)"
                         )
                     }
 
@@ -247,24 +234,13 @@ public struct MainView: View {
             Rectangle().fill(VesperTheme.border).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if let err = playback.lastPlaybackError {
-                        HStack(spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(VesperTheme.accent)
-                            Text(err)
-                                .font(.caption)
-                                .foregroundStyle(VesperTheme.textPrimary)
-                            Spacer()
-                        }
-                        .padding(12)
-                        .vesperGlass(cornerRadius: 10, highlighted: true)
-                    }
+                    PlaybackErrorBannerView(playback: store.playback)
 
                     switch store.selectedSection {
                     case .home:
                         homeView
                     case .stage:
-                        stageHorologyView
+                        StageHorologyView(store: store, playback: store.playback)
                     case .songs:
                         songsSection(title: store.searchQuery.isEmpty ? "All Songs" : "Search Results", list: store.tracks)
                     case .albums:
@@ -355,292 +331,70 @@ public struct MainView: View {
         .padding(.vertical, 12)
     }
 
-    // MARK: - Solstice-Inspired Horological Now Playing Stage
-
-    private var stageHorologyView: some View {
-        let track = playback.currentTrack ?? store.tracks.first
-        let progressFrac = playback.duration > 0 ? min(1, max(0, playback.currentTime / playback.duration)) : 0.28
-        let colors = VesperTheme.palette(for: track?.albumTitle ?? AppBrand.appName)
-        let canVideo = store.isOnline && (track?.hasPairedVideo ?? false)
-
-        return HStack(alignment: .center, spacing: 36) {
-            // Left: Luminous Horological Progress Dial + Vinyl Glass Artwork
-            VStack(spacing: 22) {
-                ZStack {
-                    // Outer horological hairline ticks
-                    Circle()
-                        .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [2, 8]))
-                        .frame(width: 304, height: 304)
-
-                    // Base track ring
-                    Circle()
-                        .stroke(Color.white.opacity(0.10), lineWidth: 5)
-                        .frame(width: 274, height: 274)
-
-                    // Luminous sweep progress ribbon (rotated -90 deg for seamless start at 12 o'clock)
-                    Circle()
-                        .trim(from: 0, to: max(0.03, progressFrac))
-                        .stroke(
-                            AngularGradient(
-                                gradient: Gradient(colors: [colors[1].opacity(0.55), VesperTheme.accent, VesperTheme.accentSecondary]),
-                                center: .center
-                            ),
-                            style: StrokeStyle(lineWidth: 5, lineCap: .round)
-                        )
-                        .frame(width: 274, height: 274)
-                        .rotationEffect(.degrees(-90))
-                        .shadow(color: VesperTheme.accent.opacity(0.55), radius: 8)
-
-                    ArtworkTile(
-                        seed: track?.albumTitle ?? AppBrand.appName,
-                        size: 214,
-                        cornerRadius: 107,
-                        showVinylGlint: true
-                    )
-                }
-
-                VStack(spacing: 6) {
-                    Text(track?.title ?? "Ready to listen")
-                        .font(.system(size: 28, weight: .semibold, design: .serif))
-                        .foregroundStyle(VesperTheme.textPrimary)
-                        .multilineTextAlignment(.center)
-                    Text(track != nil ? "\(track!.artistName) · \(track!.albumTitle)" : AppBrand.tagline)
-                        .font(.subheadline)
-                        .foregroundStyle(VesperTheme.textSecondary)
-
-                    HStack(spacing: 12) {
-                        Button {
-                            if let track, playback.currentTrack?.id != track.id {
-                                Task { await store.playTrack(track, in: store.tracks) }
-                            } else {
-                                playback.togglePlayPause()
-                            }
-                        } label: {
-                            Label(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 9)
-                                .background(VesperTheme.accent)
-                                .foregroundStyle(Color.black.opacity(0.9))
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            Task { await store.switchAudioVideo(to: .video) }
-                        } label: {
-                            Label("Music Video", systemImage: "play.tv")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 9)
-                                .vesperGlass(cornerRadius: 20)
-                        }
-                        .buttonStyle(.plain)
-                        .opacity(canVideo ? 1 : 0.4)
-                        .disabled(!canVideo)
-                    }
-                    .padding(.top, 8)
-                }
-            }
-            .frame(maxWidth: 380)
-
-            // Right: Editorial Synced Lyrics Stage
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("SYNCED LYRICS")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .tracking(2.4)
-                        .foregroundStyle(VesperTheme.accent)
-                    Spacer()
-                    if let track {
-                        Text("\(formatDuration(playback.currentTime)) / \(formatDuration(max(playback.duration, track.durationSeconds)))")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(VesperTheme.textMuted)
-                    }
-                }
-
-                if store.currentLyrics.isEmpty {
-                    Text("No synced lyrics cached for this track yet.")
-                        .font(.system(size: 18, weight: .regular, design: .serif))
-                        .foregroundStyle(VesperTheme.textSecondary)
-                        .padding(.top, 24)
-                } else {
-                    VStack(alignment: .leading, spacing: 20) {
-                        ForEach(store.currentLyrics) { line in
-                            let active = isActiveLyric(line)
-                            Text(line.text)
-                                .font(.system(size: active ? 24 : 18, weight: active ? .semibold : .regular, design: .serif))
-                                .foregroundStyle(active ? VesperTheme.textPrimary : VesperTheme.textMuted)
-                                .shadow(color: active ? VesperTheme.accent.opacity(0.35) : .clear, radius: 10)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(26)
-            .frame(maxWidth: .infinity, minHeight: 420, alignment: .topLeading)
-            .vesperGlass(cornerRadius: 22)
-        }
-        .padding(.top, 12)
-    }
-
     // MARK: - Home with Hero Spotlight
 
     private var homeView: some View {
-        let spotlight = playback.currentTrack ?? store.tracks.first
-        let dlCount = store.downloads.values.filter { $0.status == .completed }.count
-        let mvCount = store.tracks.filter(\.hasPairedVideo).count
+        let previewAlbums = Array(store.albums.prefix(12))
+        let previewTracks = Array(store.tracks.prefix(24))
 
         return VStack(alignment: .leading, spacing: 26) {
-            if let hero = spotlight {
-                heroSpotlightCard(track: hero, downloadedCount: dlCount, mvCount: mvCount)
-            }
+            HeroSpotlightCardView(store: store, playback: store.playback)
 
-            if !store.albums.isEmpty {
+            if !previewAlbums.isEmpty {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("Albums")
                             .font(.system(size: 18, weight: .bold, design: .rounded))
                         Spacer()
-                        Text("\(store.albums.count) collections")
-                            .font(.caption)
+                        if store.albums.count > previewAlbums.count {
+                            Button("See All \(store.albums.count) →") {
+                                store.selectedSection = .albums
+                            }
+                            .buttonStyle(.plain)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(VesperTheme.accent)
+                        } else {
+                            Text("\(store.albums.count) collections")
+                                .font(.caption)
+                                .foregroundStyle(VesperTheme.textMuted)
+                        }
+                    }
+                    albumsGridView(albums: previewAlbums)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(store.searchQuery.isEmpty ? "Tracks" : "Search Results")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                    Spacer()
+                    if store.tracks.count > previewTracks.count {
+                        Button("See All \(store.tracks.count) Songs →") {
+                            store.selectedSection = .songs
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(VesperTheme.accent)
+                    } else {
+                        Text("\(store.tracks.count) items")
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(VesperTheme.textMuted)
                     }
-                    albumsGridContent
                 }
-            }
-
-            songsSection(title: "Tracks", list: store.tracks)
-        }
-    }
-
-    private func heroSpotlightCard(track: Track, downloadedCount: Int, mvCount: Int) -> some View {
-        let colors = VesperTheme.palette(for: track.albumTitle)
-        let canVideo = store.isOnline && track.hasPairedVideo
-        return HStack(spacing: 22) {
-            ArtworkTile(seed: track.albumTitle, size: 128, cornerRadius: 16, showVinylGlint: true)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text(playback.currentTrack?.id == track.id ? "NOW SPINNING" : "FEATURED TRACK")
-                        .font(.system(size: 10, weight: .bold))
-                        .tracking(1.6)
-                        .foregroundStyle(VesperTheme.accent)
-                    if track.hasPairedVideo {
-                        pillBadge("4K MUSIC VIDEO", color: VesperTheme.accentSecondary)
-                    }
-                    if store.isDownloaded(track) {
-                        pillBadge("OFFLINE READY", color: VesperTheme.success)
-                    }
-                }
-
-                Text(track.title)
-                    .font(.system(size: 28, weight: .semibold, design: .serif))
-                    .foregroundStyle(VesperTheme.textPrimary)
-                    .lineLimit(1)
-
-                Text("\(track.artistName) · \(track.albumTitle)")
-                    .font(.subheadline)
-                    .foregroundStyle(VesperTheme.textSecondary)
-
-                HStack(spacing: 10) {
-                    Button {
-                        if playback.currentTrack?.id == track.id {
-                            playback.togglePlayPause()
-                        } else {
-                            Task { await store.playTrack(track, in: store.tracks) }
+                if previewTracks.isEmpty {
+                    Text("No tracks match.")
+                        .font(.subheadline)
+                        .foregroundStyle(VesperTheme.textSecondary)
+                        .padding(.vertical, 16)
+                } else {
+                    LazyVStack(spacing: 6) {
+                        ForEach(Array(previewTracks.enumerated()), id: \.element.id) { idx, track in
+                            TrackRowView(store: store, track: track, index: idx + 1, list: store.tracks)
                         }
-                    } label: {
-                        Label(
-                            playback.currentTrack?.id == track.id && playback.isPlaying ? "Pause" : "Play Now",
-                            systemImage: playback.currentTrack?.id == track.id && playback.isPlaying ? "pause.fill" : "play.fill"
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(VesperTheme.accent)
-                        .foregroundStyle(Color.black.opacity(0.9))
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        Task {
-                            if playback.currentTrack?.id != track.id {
-                                await store.playTrack(track, in: store.tracks)
-                            }
-                            await store.switchAudioVideo(to: .video)
-                        }
-                    } label: {
-                        Label("Watch Video", systemImage: "play.tv")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .vesperGlass(cornerRadius: 20)
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(canVideo ? 1 : 0.4)
-                    .disabled(!canVideo)
-
-                    Spacer()
-
-                    HStack(spacing: 14) {
-                        statChip(value: "\(store.tracks.count)", label: "Tracks")
-                        statChip(value: "\(mvCount)", label: "Videos")
-                        statChip(value: "\(downloadedCount)", label: "Offline")
                     }
                 }
-                .padding(.top, 4)
             }
         }
-        .padding(20)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [colors[0].opacity(0.45), VesperTheme.bgSurface.opacity(0.92)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.26), colors[1].opacity(0.28), Color.white.opacity(0.05)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
-        )
-        .shadow(color: .black.opacity(0.35), radius: 22, y: 10)
-    }
-
-    private func statChip(value: String, label: String) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
-            Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(VesperTheme.textPrimary)
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(VesperTheme.textMuted)
-        }
-    }
-
-    private func pillBadge(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(.system(size: 9, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.18))
-            .foregroundStyle(color)
-            .clipShape(Capsule())
     }
 
     // MARK: - Albums Grid
@@ -649,14 +403,14 @@ public struct MainView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Albums")
                 .font(.system(size: 24, weight: .bold, design: .rounded))
-            albumsGridContent
+            albumsGridView(albums: store.albums)
         }
     }
 
-    private var albumsGridContent: some View {
+    private func albumsGridView(albums: [Album]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 178, maximum: 215), spacing: 16)], spacing: 16) {
-            ForEach(store.albums) { album in
-                let albumTracks = store.tracks.filter { $0.albumId == album.id }
+            ForEach(albums) { album in
+                let albumTracks = store.tracksByAlbumId[album.id] ?? []
                 VStack(alignment: .leading, spacing: 10) {
                     ZStack(alignment: .bottomTrailing) {
                         ArtworkTile(seed: album.title, size: 162, cornerRadius: 12, showVinylGlint: true)
@@ -671,10 +425,15 @@ public struct MainView: View {
                                 .frame(width: 34, height: 34)
                                 .background(VesperTheme.accent)
                                 .clipShape(Circle())
-                                .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
                         }
                         .buttonStyle(.plain)
                         .padding(10)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if let first = albumTracks.first {
+                            Task { await store.playTrack(first, in: albumTracks) }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -723,29 +482,33 @@ public struct MainView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Artists")
                 .font(.system(size: 24, weight: .bold, design: .rounded))
-            ForEach(store.artists) { artist in
-                let artistTracks = store.tracks.filter { $0.artistId == artist.id || $0.artistName == artist.name }
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        ArtworkTile(seed: artist.name, size: 46, cornerRadius: 23)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(artist.name).font(.headline)
-                            Text("\(artistTracks.count) tracks").font(.caption).foregroundStyle(VesperTheme.textSecondary)
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(store.artists) { artist in
+                    let artistTracks = store.tracksByArtistKey[artist.id] ?? store.tracksByArtistKey[artist.name] ?? []
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            ArtworkTile(seed: artist.name, size: 46, cornerRadius: 23)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(artist.name).font(.headline)
+                                Text("\(artistTracks.count) tracks").font(.caption).foregroundStyle(VesperTheme.textSecondary)
+                            }
+                            Spacer()
+                            Button("Play All") {
+                                if let first = artistTracks.first {
+                                    Task { await store.playTrack(first, in: artistTracks) }
+                                }
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        Spacer()
-                        Button("Play All") {
-                            if let first = artistTracks.first {
-                                Task { await store.playTrack(first, in: artistTracks) }
+                        LazyVStack(spacing: 6) {
+                            ForEach(artistTracks) { track in
+                                TrackRowView(store: store, track: track, index: nil, list: artistTracks)
                             }
                         }
-                        .buttonStyle(.bordered)
                     }
-                    ForEach(artistTracks) { track in
-                        trackRow(track, in: artistTracks)
-                    }
+                    .padding(16)
+                    .vesperGlass(cornerRadius: 14)
                 }
-                .padding(16)
-                .vesperGlass(cornerRadius: 14)
             }
         }
     }
@@ -1024,62 +787,153 @@ public struct MainView: View {
                     .foregroundStyle(VesperTheme.textSecondary)
                     .padding(.vertical, 16)
             } else {
-                VStack(spacing: 6) {
+                LazyVStack(spacing: 6) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { idx, track in
-                        trackRow(track, index: idx + 1, in: list)
+                        TrackRowView(store: store, track: track, index: idx + 1, list: list)
                     }
                 }
             }
         }
     }
+}
 
-    private func trackRow(_ track: Track, index: Int? = nil, in list: [Track]) -> some View {
-        let isCurrent = playback.currentTrack?.id == track.id
+// MARK: - Isolated High-Performance Subviews (keep 0.25s playback ticks off the 500-row list)
+
+private func vesperPillBadge(_ text: String, color: Color) -> some View {
+    Text(text)
+        .font(.system(size: 9, weight: .bold, design: .monospaced))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.18))
+        .foregroundStyle(color)
+        .clipShape(Capsule())
+}
+
+private struct BackdropContainerView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
+        let seed = playback.currentTrack?.albumTitle ?? store.albums.first?.title ?? AppBrand.appName
+        let colors = VesperTheme.palette(for: seed)
+        VesperBackdropView(primaryGlow: colors[0], secondaryGlow: colors[1], isPlaying: playback.isPlaying)
+    }
+}
+
+private struct PlaybackErrorBannerView: View {
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
+        if let err = playback.lastPlaybackError {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(VesperTheme.accent)
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(VesperTheme.textPrimary)
+                Spacer()
+            }
+            .padding(12)
+            .vesperGlass(cornerRadius: 10, highlighted: true)
+        }
+    }
+}
+
+private struct VideoOverlayContainerView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
+        if playback.mode == .video, let track = playback.currentTrack {
+            VStack(spacing: 0) {
+                HStack {
+                    ArtworkTile(seed: track.albumTitle, size: 36, cornerRadius: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title).font(.headline)
+                        Text("\(track.artistName) · Music Video (Online HLS)")
+                            .font(.caption)
+                            .foregroundStyle(VesperTheme.textSecondary)
+                    }
+                    Spacer()
+                    Button {
+                        Task { await store.switchAudioVideo(to: .audio) }
+                    } label: {
+                        Label("Back to Audio", systemImage: "headphones")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(VesperTheme.accent)
+                }
+                .padding(16)
+                .background(VesperTheme.bgSurface)
+
+                NativeVideoView(player: playback.videoPlayer)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.black)
+            }
+            .background(.black)
+            .transition(.opacity)
+        }
+    }
+}
+
+private struct TrackRowView: View {
+    var store: VesperStore
+    let track: Track
+    let index: Int?
+    let list: [Track]
+    @State private var isHovering = false
+
+    var body: some View {
         let dl = store.downloads[track.id]
         let isDownloaded = dl?.status == .completed
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             if let index {
-                Group {
-                    if isCurrent {
-                        EqualizerGlyph(isPlaying: playback.isPlaying)
-                    } else {
-                        Text("\(index)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(VesperTheme.textMuted)
+                Text("\(index)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isHovering ? VesperTheme.accent : VesperTheme.textMuted)
+                    .frame(width: 24, alignment: .center)
+            }
+
+            HStack(spacing: 12) {
+                ZStack {
+                    ArtworkTile(seed: track.albumTitle, size: 40, cornerRadius: 8)
+                    if isHovering {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.black.opacity(0.45))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(VesperTheme.accent)
                     }
                 }
-                .frame(width: 22, alignment: .center)
-            }
 
-            Button {
-                Task { await store.playTrack(track, in: list) }
-            } label: {
-                ArtworkTile(seed: track.albumTitle, size: 40, cornerRadius: 8)
-            }
-            .buttonStyle(.plain)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(track.title)
-                        .font(.subheadline.weight(isCurrent ? .bold : .medium))
-                        .foregroundStyle(isCurrent ? VesperTheme.accent : VesperTheme.textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(track.title)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(VesperTheme.textPrimary)
+                            .lineLimit(1)
+                        if track.hasPairedVideo {
+                            vesperPillBadge("MV", color: VesperTheme.accentSecondary)
+                        }
+                        if isDownloaded {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(VesperTheme.success)
+                        }
+                    }
+                    Text("\(track.artistName) · \(track.albumTitle)")
+                        .font(.caption)
+                        .foregroundStyle(VesperTheme.textSecondary)
                         .lineLimit(1)
-                    if track.hasPairedVideo {
-                        pillBadge("MV", color: VesperTheme.accentSecondary)
-                    }
-                    if isDownloaded {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.caption2)
-                            .foregroundStyle(VesperTheme.success)
-                    }
                 }
-                Text("\(track.artistName) · \(track.albumTitle)")
-                    .font(.caption)
-                    .foregroundStyle(VesperTheme.textSecondary)
-                    .lineLimit(1)
-            }
 
-            Spacer()
+                Spacer(minLength: 8)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                Task { await store.playTrack(track, in: list) }
+            }
 
             if let dl, dl.status == .downloading {
                 ProgressView(value: dl.progress).frame(width: 56)
@@ -1111,7 +965,7 @@ public struct MainView: View {
             .help(isDownloaded ? "Remove local copy" : "Download for offline")
 
             Menu {
-                Button("Play Next") { playback.enqueueNext(track) }
+                Button("Play Next") { store.playback.enqueueNext(track) }
                 Button(track.isPinned ? "Unpin Track" : "Pin Track (Never Evict)") {
                     Task { await store.togglePin(track) }
                 }
@@ -1135,44 +989,278 @@ public struct MainView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .vesperGlass(cornerRadius: 11, highlighted: isCurrent)
-    }
-
-    // MARK: - Video Overlay
-
-    private func videoOverlay(track: Track) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                ArtworkTile(seed: track.albumTitle, size: 36, cornerRadius: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.headline)
-                    Text("\(track.artistName) · Music Video (Online HLS)")
-                        .font(.caption)
-                        .foregroundStyle(VesperTheme.textSecondary)
-                }
-                Spacer()
-                Button {
-                    Task { await store.switchAudioVideo(to: .audio) }
-                } label: {
-                    Label("Back to Audio", systemImage: "headphones")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(VesperTheme.accent)
-            }
-            .padding(16)
-            .background(VesperTheme.bgSurface)
-
-            NativeVideoView(player: playback.videoPlayer)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(.black)
+        .vesperGlass(cornerRadius: 11, highlighted: isHovering)
+        .onHover { hovering in
+            isHovering = hovering
         }
-        .background(.black)
-        .transition(.opacity)
+    }
+}
+
+private struct HeroSpotlightCardView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
+        if let track = playback.currentTrack ?? store.tracks.first {
+            let colors = VesperTheme.palette(for: track.albumTitle)
+            let canVideo = store.isOnline && track.hasPairedVideo
+            HStack(spacing: 22) {
+                ArtworkTile(seed: track.albumTitle, size: 128, cornerRadius: 16, showVinylGlint: true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text(playback.currentTrack?.id == track.id ? "NOW SPINNING" : "FEATURED TRACK")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(1.6)
+                            .foregroundStyle(VesperTheme.accent)
+                        if track.hasPairedVideo {
+                            vesperPillBadge("4K MUSIC VIDEO", color: VesperTheme.accentSecondary)
+                        }
+                        if store.isDownloaded(track) {
+                            vesperPillBadge("OFFLINE READY", color: VesperTheme.success)
+                        }
+                    }
+
+                    Text(track.title)
+                        .font(.system(size: 28, weight: .semibold, design: .serif))
+                        .foregroundStyle(VesperTheme.textPrimary)
+                        .lineLimit(1)
+
+                    Text("\(track.artistName) · \(track.albumTitle)")
+                        .font(.subheadline)
+                        .foregroundStyle(VesperTheme.textSecondary)
+
+                    HStack(spacing: 10) {
+                        Button {
+                            if playback.currentTrack?.id == track.id {
+                                playback.togglePlayPause()
+                            } else {
+                                Task { await store.playTrack(track, in: store.tracks) }
+                            }
+                        } label: {
+                            Label(
+                                playback.currentTrack?.id == track.id && playback.isPlaying ? "Pause" : "Play Now",
+                                systemImage: playback.currentTrack?.id == track.id && playback.isPlaying ? "pause.fill" : "play.fill"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(VesperTheme.accent)
+                            .foregroundStyle(Color.black.opacity(0.9))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            Task {
+                                if playback.currentTrack?.id != track.id {
+                                    await store.playTrack(track, in: store.tracks)
+                                }
+                                await store.switchAudioVideo(to: .video)
+                            }
+                        } label: {
+                            Label("Watch Video", systemImage: "play.tv")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .vesperGlass(cornerRadius: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(canVideo ? 1 : 0.4)
+                        .disabled(!canVideo)
+
+                        Spacer()
+
+                        HStack(spacing: 14) {
+                            statChip(value: "\(store.tracks.count)", label: "Tracks")
+                            statChip(value: "\(store.pairedVideoCount)", label: "Videos")
+                            statChip(value: "\(store.completedDownloadCount)", label: "Offline")
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(20)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [colors[0].opacity(0.45), VesperTheme.bgSurface.opacity(0.92)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.26), colors[1].opacity(0.28), Color.white.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: .black.opacity(0.35), radius: 22, y: 10)
+        }
     }
 
-    // MARK: - Lyrics & Queue Drawers
+    private func statChip(value: String, label: String) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(value)
+                .font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(VesperTheme.textPrimary)
+            Text(label)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(VesperTheme.textMuted)
+        }
+    }
+}
 
-    private var lyricsDrawer: some View {
+private struct StageHorologyView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
+        let track = playback.currentTrack ?? store.tracks.first
+        let progressFrac = playback.duration > 0 ? min(1, max(0, playback.currentTime / playback.duration)) : 0.28
+        let colors = VesperTheme.palette(for: track?.albumTitle ?? AppBrand.appName)
+        let canVideo = store.isOnline && (track?.hasPairedVideo ?? false)
+
+        HStack(alignment: .center, spacing: 36) {
+            VStack(spacing: 22) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [2, 8]))
+                        .frame(width: 304, height: 304)
+
+                    Circle()
+                        .stroke(Color.white.opacity(0.10), lineWidth: 5)
+                        .frame(width: 274, height: 274)
+
+                    Circle()
+                        .trim(from: 0, to: max(0.03, progressFrac))
+                        .stroke(
+                            AngularGradient(
+                                gradient: Gradient(colors: [colors[1].opacity(0.55), VesperTheme.accent, VesperTheme.accentSecondary]),
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                        )
+                        .frame(width: 274, height: 274)
+                        .rotationEffect(.degrees(-90))
+                        .shadow(color: VesperTheme.accent.opacity(0.55), radius: 8)
+
+                    ArtworkTile(
+                        seed: track?.albumTitle ?? AppBrand.appName,
+                        size: 214,
+                        cornerRadius: 107,
+                        showVinylGlint: true
+                    )
+                }
+
+                VStack(spacing: 6) {
+                    Text(track?.title ?? "Ready to listen")
+                        .font(.system(size: 28, weight: .semibold, design: .serif))
+                        .foregroundStyle(VesperTheme.textPrimary)
+                        .multilineTextAlignment(.center)
+                    Text(track != nil ? "\(track!.artistName) · \(track!.albumTitle)" : AppBrand.tagline)
+                        .font(.subheadline)
+                        .foregroundStyle(VesperTheme.textSecondary)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            if let track, playback.currentTrack?.id != track.id {
+                                Task { await store.playTrack(track, in: store.tracks) }
+                            } else {
+                                playback.togglePlayPause()
+                            }
+                        } label: {
+                            Label(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(VesperTheme.accent)
+                                .foregroundStyle(Color.black.opacity(0.9))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            Task { await store.switchAudioVideo(to: .video) }
+                        } label: {
+                            Label("Music Video", systemImage: "play.tv")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .vesperGlass(cornerRadius: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(canVideo ? 1 : 0.4)
+                        .disabled(!canVideo)
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            .frame(maxWidth: 380)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("SYNCED LYRICS")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .tracking(2.4)
+                        .foregroundStyle(VesperTheme.accent)
+                    Spacer()
+                    if let track {
+                        Text("\(formatDuration(playback.currentTime)) / \(formatDuration(max(playback.duration, track.durationSeconds)))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(VesperTheme.textMuted)
+                    }
+                }
+
+                if store.currentLyrics.isEmpty {
+                    Text("No synced lyrics cached for this track yet.")
+                        .font(.system(size: 18, weight: .regular, design: .serif))
+                        .foregroundStyle(VesperTheme.textSecondary)
+                        .padding(.top, 24)
+                } else {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(store.currentLyrics) { line in
+                            let active = isActiveLyric(line)
+                            Text(line.text)
+                                .font(.system(size: active ? 24 : 18, weight: active ? .semibold : .regular, design: .serif))
+                                .foregroundStyle(active ? VesperTheme.textPrimary : VesperTheme.textMuted)
+                                .shadow(color: active ? VesperTheme.accent.opacity(0.35) : .clear, radius: 10)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(26)
+            .frame(maxWidth: .infinity, minHeight: 420, alignment: .topLeading)
+            .vesperGlass(cornerRadius: 22)
+        }
+        .padding(.top, 12)
+    }
+
+    private func isActiveLyric(_ line: LyricLine) -> Bool {
+        guard let start = line.startSeconds else { return false }
+        let idx = store.currentLyrics.firstIndex(where: { $0.id == line.id }) ?? 0
+        let nextStart: Double = (idx + 1 < store.currentLyrics.count)
+            ? (store.currentLyrics[idx + 1].startSeconds ?? .infinity)
+            : .infinity
+        return playback.currentTime >= start && playback.currentTime < nextStart
+    }
+}
+
+private struct LyricsDrawerView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label("Lyrics", systemImage: "quote.bubble.fill")
@@ -1230,8 +1318,13 @@ public struct MainView: View {
             : .infinity
         return playback.currentTime >= start && playback.currentTime < nextStart
     }
+}
 
-    private var queueDrawer: some View {
+private struct QueueDrawerView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Up Next (\(playback.queue.count))", systemImage: "list.bullet")
@@ -1244,14 +1337,14 @@ public struct MainView: View {
                 }.buttonStyle(.plain)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
+                LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(playback.queue.enumerated()), id: \.offset) { idx, track in
                         let isCur = idx == playback.currentIndex
                         HStack(spacing: 8) {
                             Text("\(idx + 1)")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(isCur ? VesperTheme.accent : VesperTheme.textMuted)
-                                .frame(width: 20, alignment: .trailing)
+                                .frame(width: 24, alignment: .trailing)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(track.title)
                                     .font(.caption.weight(isCur ? .semibold : .regular))
@@ -1266,6 +1359,7 @@ public struct MainView: View {
                         }
                         .padding(8)
                         .vesperGlass(cornerRadius: 8, highlighted: isCur)
+                        .contentShape(Rectangle())
                         .onTapGesture {
                             Task { await playback.playQueue(playback.queue, startingAt: idx, seekTo: 0, autoPlay: true) }
                         }
@@ -1276,12 +1370,14 @@ public struct MainView: View {
         .padding(18)
         .background(Color.black.opacity(0.24))
     }
+}
 
-    // MARK: - Floating Liquid Glass Transport Dock
+private struct TransportDockView: View {
+    var store: VesperStore
+    @ObservedObject var playback: PlaybackEngine
 
-    private var transportDock: some View {
+    var body: some View {
         HStack(spacing: 16) {
-            // Left: Active track
             HStack(spacing: 12) {
                 if let track = playback.currentTrack {
                     ArtworkTile(seed: track.albumTitle, size: 46, cornerRadius: 10)
@@ -1309,7 +1405,6 @@ public struct MainView: View {
             }
             .frame(width: 230, alignment: .leading)
 
-            // Center: Controls & Scrubber
             VStack(spacing: 5) {
                 HStack(spacing: 20) {
                     Button { playback.isShuffle.toggle() } label: {
@@ -1326,7 +1421,6 @@ public struct MainView: View {
                         Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.system(size: 32))
                             .foregroundStyle(VesperTheme.accent)
-                            .shadow(color: VesperTheme.accent.opacity(0.35), radius: 8, y: 2)
                     }.buttonStyle(.plain)
 
                     Button { Task { await playback.nextTrack() } } label: {
@@ -1367,7 +1461,6 @@ public struct MainView: View {
 
             Spacer()
 
-            // Right: Audio/Video toggle, Sleep Timer, Lyrics, Queue, Volume
             HStack(spacing: 11) {
                 let canVideo = store.isOnline && (playback.currentTrack?.hasPairedVideo ?? false)
                 Button {

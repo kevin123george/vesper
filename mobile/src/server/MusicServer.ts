@@ -24,6 +24,7 @@ export interface MusicServer {
   videoURL(videoId: string, startTimeTicks: number): string;
   downloadURL(trackId: string): string;
   coverURL(itemId: string, tag?: string, maxWidth?: number): string | null;
+  mediaHTTPHeaders?(): Record<string, string>;
   lyrics(trackId: string): Promise<LyricLine[]>;
 
   createPlaylist(name: string, trackIds: string[]): Promise<Playlist>;

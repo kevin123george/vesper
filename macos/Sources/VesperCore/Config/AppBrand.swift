@@ -4,7 +4,7 @@ import Foundation
 public enum AppBrand {
     public static let appName = "Vesper"
     public static let bundleIdentifier = "com.atelierastra.vesper"
-    public static let clientVersion = "1.0.0"
+    public static let clientVersion = "1.0.2"
     public static let tagline = "Self-hosted music & music videos"
 
     public static let defaultLanURL = "http://192.168.0.22:8096"

@@ -179,6 +179,21 @@ public actor LocalDatabase {
         """)
     }
 
+    public func purgeMockData() throws {
+        try exec("""
+        BEGIN IMMEDIATE TRANSACTION;
+        DELETE FROM playlist_tracks WHERE track_id LIKE 'tr-%' OR playlist_id LIKE 'pl-demo-%';
+        DELETE FROM playlists WHERE id LIKE 'pl-demo-%';
+        DELETE FROM tracks WHERE id LIKE 'tr-%';
+        DELETE FROM albums WHERE id LIKE 'alb-%';
+        DELETE FROM artists WHERE id LIKE 'art-%';
+        DELETE FROM music_videos WHERE id LIKE 'mv-%';
+        DELETE FROM lyrics WHERE track_id LIKE 'tr-%';
+        DELETE FROM downloads WHERE track_id LIKE 'tr-%';
+        COMMIT;
+        """)
+    }
+
     public func mergeSnapshot(_ snapshot: LibrarySnapshot) throws {
         try exec("BEGIN IMMEDIATE TRANSACTION;")
         do {

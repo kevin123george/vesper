@@ -55,11 +55,15 @@ public final class VesperStore {
     public var artists: [Artist] = []
     public var albums: [Album] = []
     public var tracks: [Track] = []
+    public var tracksByAlbumId: [String: [Track]] = [:]
+    public var tracksByArtistKey: [String: [Track]] = [:]
     public var playlists: [Playlist] = []
     public var downloads: [String: DownloadRecord] = [:]
     public var currentLyrics: [LyricLine] = []
     public var usedDownloadBytes: Int64 = 0
     public var storageCapMB: Int = 10_240 // 10 GB default
+    public var completedDownloadCount: Int = 0
+    public var pairedVideoCount: Int = 0
 
     public let playback: PlaybackEngine
 
@@ -124,6 +128,11 @@ public final class VesperStore {
                     return try await srv.audioURL(trackId: track.id)
                 }
             },
+            httpHeadersResolver: { [weak self] in
+                guard let self else { return [:] }
+                let srv = await MainActor.run { self.server }
+                return await srv.mediaHTTPHeaders()
+            },
             onTrackPlayed: { [weak self] track in
                 Task { @MainActor [weak self] in
                     await self?.recordPlay(track: track)
@@ -164,6 +173,8 @@ public final class VesperStore {
                 self.activeRouteLabel = "Mock"
             } else {
                 self.activeRouteLabel = saved.serverURL == tailscaleURLConfig ? "Tailscale" : "LAN"
+                try? await database.purgeMockData()
+                await reloadFromSQLite()
             }
             await server.restoreSession(saved)
             await restorePlaybackSnapshot()
@@ -268,9 +279,22 @@ public final class VesperStore {
         artists = await database.fetchArtists()
         albums = await database.fetchAlbums()
         tracks = await database.fetchTracks(search: searchQuery)
+        var byAlbum: [String: [Track]] = [:]
+        var byArtist: [String: [Track]] = [:]
+        var videoCount = 0
+        for t in tracks {
+            if let aid = t.albumId { byAlbum[aid, default: []].append(t) }
+            if let arid = t.artistId { byArtist[arid, default: []].append(t) }
+            byArtist[t.artistName, default: []].append(t)
+            if t.hasPairedVideo { videoCount += 1 }
+        }
+        tracksByAlbumId = byAlbum
+        tracksByArtistKey = byArtist
+        pairedVideoCount = videoCount
         playlists = await database.fetchPlaylists()
         let dlList = await database.fetchDownloads()
         downloads = Dictionary(uniqueKeysWithValues: dlList.map { ($0.trackId, $0) })
+        completedDownloadCount = dlList.reduce(into: 0) { if $1.status == .completed { $0 += 1 } }
         pendingOutboxCount = await database.fetchOutbox().count
         usedDownloadBytes = await downloadManager.totalDownloadedBytes()
     }
@@ -372,6 +396,9 @@ public final class VesperStore {
             let pending = await database.fetchOutbox()
             let res = try await server.sync(operations: pending, since: nil)
             try await database.removeOutbox(ids: res.appliedOperationIds)
+            if session?.isMock == false {
+                try? await database.purgeMockData()
+            }
             try await database.mergeSnapshot(res.snapshot)
             await reloadFromSQLite()
         } catch {
@@ -499,7 +526,8 @@ public final class VesperStore {
         guard isOnline else { return }
         do {
             let url = try await server.downloadURL(trackId: track.id)
-            _ = try await downloadManager.downloadTrack(track, from: url)
+            let headers = await server.mediaHTTPHeaders()
+            _ = try await downloadManager.downloadTrack(track, from: url, headers: headers)
             await reloadFromSQLite()
         } catch {
             await reloadFromSQLite()

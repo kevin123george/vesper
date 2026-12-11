@@ -120,12 +120,10 @@ public struct VesperBackdropView: View {
             )
             .ignoresSafeArea()
 
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                Canvas { ctx, size in
-                    drawAtmosphere(ctx: &ctx, size: size, time: t, energy: isPlaying ? 1.0 : 0.35)
-                }
+            Canvas { ctx, size in
+                drawAtmosphere(ctx: &ctx, size: size, time: isPlaying ? 1.4 : 0.6, energy: isPlaying ? 0.95 : 0.45)
             }
+            .drawingGroup()
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
@@ -449,7 +447,11 @@ public struct ArtworkTile: View {
                     lineWidth: 0.95
                 )
         )
-        .shadow(color: colors.last?.opacity(0.28) ?? .black.opacity(0.35), radius: size > 80 ? 18 : 6, y: size > 80 ? 8 : 3)
+        .shadow(
+            color: size > 80 ? (colors.last?.opacity(0.28) ?? .black.opacity(0.35)) : .clear,
+            radius: size > 80 ? 18 : 0,
+            y: size > 80 ? 8 : 0
+        )
     }
 }
 

@@ -204,6 +204,7 @@ function ArtworkTile({
 function VideoModal({
   visible,
   videoUrl,
+  headers,
   startSeconds,
   title,
   artist,
@@ -211,12 +212,14 @@ function VideoModal({
 }: {
   visible: boolean;
   videoUrl: string;
+  headers?: Record<string, string>;
   startSeconds: number;
   title: string;
   artist: string;
   onSwitchBackToAudio: (positionSeconds: number) => void;
 }) {
-  const player = useVideoPlayer(visible && videoUrl ? videoUrl : null, (p) => {
+  const source = visible && videoUrl ? { uri: videoUrl, headers } : null;
+  const player = useVideoPlayer(source, (p) => {
     p.currentTime = startSeconds;
     p.play();
   });
@@ -572,6 +575,7 @@ function VesperAppContent() {
     });
     if (session?.isMock) return;
 
+    const authHeaders = serverRef.current.mediaHTTPHeaders?.() ?? {};
     const resolvedQueue: Array<{
       id: string;
       url: string;
@@ -579,6 +583,7 @@ function VesperAppContent() {
       artist: string;
       album: string;
       duration: number;
+      headers?: Record<string, string>;
     }> = [];
     for (const item of list) {
       const url = await resolveTrackUrl(item);
@@ -589,7 +594,8 @@ function VesperAppContent() {
           title: item.title,
           artist: item.artistName,
           album: item.albumTitle,
-          duration: item.durationSeconds
+          duration: item.durationSeconds,
+          headers: url.startsWith("http") ? authHeaders : undefined
         });
       }
     }
@@ -701,7 +707,8 @@ function VesperAppContent() {
     }
     try {
       const url = serverRef.current.downloadURL(track.id);
-      await dmRef.current.downloadTrack(track, url);
+      const headers = serverRef.current.mediaHTTPHeaders?.() ?? {};
+      await dmRef.current.downloadTrack(track, url, { headers });
       await reloadLocal(search);
     } catch (e) {
       setStatusMsg(e instanceof Error ? e.message : "Download failed");
@@ -1912,6 +1919,7 @@ function VesperAppContent() {
       <VideoModal
         visible={videoVisible}
         videoUrl={videoUrl}
+        headers={serverRef.current.mediaHTTPHeaders?.()}
         startSeconds={videoStartSec}
         title={currentTrack?.title ?? ""}
         artist={currentTrack?.artistName ?? ""}

@@ -37,6 +37,13 @@ interface JellyfinItemDTO {
   UserData?: { IsFavorite?: boolean; PlayCount?: number };
 }
 
+function encodeQuery(params: Record<string, string | undefined>): string {
+  return Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== "")
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v!)}`)
+    .join("&");
+}
+
 export class JellyfinMusicServer implements MusicServer {
   private session: AuthSession | null = null;
   private readonly deviceId: string;
@@ -53,15 +60,17 @@ export class JellyfinMusicServer implements MusicServer {
     this.session = session;
   }
 
+  mediaHTTPHeaders(): Record<string, string> {
+    if (!this.session) return {};
+    return { Authorization: this.authHeader(this.session.accessToken) };
+  }
+
   private normalizeBase(raw: string): string {
     let trimmed = raw.trim();
     if (!trimmed) throw new MusicServerError("INVALID_URL", "Server URL is required.");
     if (!trimmed.includes("://")) trimmed = `http://${trimmed}`;
     trimmed = trimmed.replace(/\/+$/, "");
-    try {
-      const parsed = new URL(trimmed);
-      if (!parsed.host) throw new Error("missing host");
-    } catch {
+    if (!/^https?:\/\/[^/\s]+/i.test(trimmed)) {
       throw new MusicServerError("INVALID_URL", `Invalid server address: ${raw}`);
     }
     return trimmed;
@@ -173,19 +182,19 @@ export class JellyfinMusicServer implements MusicServer {
 
   async library(opts?: { since?: Date; searchTerm?: string }): Promise<LibrarySnapshot> {
     const sess = this.requireSession();
-    const params = new URLSearchParams({
+    const query = encodeQuery({
       userId: sess.userId,
       recursive: "true",
       includeItemTypes: "MusicArtist,MusicAlbum,Audio,MusicVideo,Playlist",
       fields:
-        "Path,MediaSources,Overview,DateLastSaved,UserData,Artists,AlbumArtist,AlbumId,IndexNumber,RunTimeTicks,ProductionYear"
+        "Path,MediaSources,Overview,DateLastSaved,UserData,Artists,AlbumArtist,AlbumId,IndexNumber,RunTimeTicks,ProductionYear",
+      searchTerm: opts?.searchTerm,
+      minDateLastSaved: opts?.since ? opts.since.toISOString() : undefined
     });
-    if (opts?.searchTerm) params.set("searchTerm", opts.searchTerm);
-    if (opts?.since) params.set("minDateLastSaved", opts.since.toISOString());
 
     const res = await this.requestJSON<{ Items: JellyfinItemDTO[] }>(
       sess.serverURL,
-      `/Items?${params.toString()}`,
+      `/Items?${query}`,
       {},
       sess.accessToken
     );
@@ -277,22 +286,22 @@ export class JellyfinMusicServer implements MusicServer {
 
   audioURL(trackId: string): string {
     const sess = this.requireSession();
-    const params = new URLSearchParams({
+    const query = encodeQuery({
       UserId: sess.userId,
       DeviceId: this.deviceId,
-      Container: "m4a,aac,mp3,flac,opus,ogg",
+      Container: "m4a,mp4,aac,mp3,flac,opus,ogg",
       AudioCodec: "aac",
       TranscodingContainer: "ts",
       TranscodingProtocol: "hls",
       MaxStreamingBitrate: "320000",
-      api_key: sess.accessToken
+      ApiKey: sess.accessToken
     });
-    return `${sess.serverURL}/Audio/${trackId}/universal?${params.toString()}`;
+    return `${sess.serverURL}/Audio/${trackId}/universal?${query}`;
   }
 
   videoURL(videoId: string, startTimeTicks: number): string {
     const sess = this.requireSession();
-    const params = new URLSearchParams({
+    const query = encodeQuery({
       MediaSourceId: videoId,
       DeviceId: this.deviceId,
       VideoCodec: "h264",
@@ -300,25 +309,25 @@ export class JellyfinMusicServer implements MusicServer {
       StartTimeTicks: String(Math.max(0, Math.floor(startTimeTicks))),
       TranscodingMaxAudioChannels: "2",
       SegmentContainer: "ts",
-      api_key: sess.accessToken
+      ApiKey: sess.accessToken
     });
-    return `${sess.serverURL}/Videos/${videoId}/master.m3u8?${params.toString()}`;
+    return `${sess.serverURL}/Videos/${videoId}/master.m3u8?${query}`;
   }
 
   downloadURL(trackId: string): string {
     const sess = this.requireSession();
-    return `${sess.serverURL}/Items/${trackId}/Download?api_key=${encodeURIComponent(sess.accessToken)}`;
+    return `${sess.serverURL}/Items/${trackId}/Download?ApiKey=${encodeURIComponent(sess.accessToken)}`;
   }
 
   coverURL(itemId: string, tag?: string, maxWidth = 480): string | null {
     if (!this.session) return null;
-    const params = new URLSearchParams({
+    const query = encodeQuery({
       maxWidth: String(maxWidth),
       quality: "90",
-      api_key: this.session.accessToken
+      ApiKey: this.session.accessToken,
+      tag
     });
-    if (tag) params.set("tag", tag);
-    return `${this.session.serverURL}/Items/${itemId}/Images/Primary?${params.toString()}`;
+    return `${this.session.serverURL}/Items/${itemId}/Images/Primary?${query}`;
   }
 
   async lyrics(trackId: string): Promise<LyricLine[]> {
@@ -366,13 +375,13 @@ export class JellyfinMusicServer implements MusicServer {
 
   async addItemsToPlaylist(playlistId: string, trackIds: string[]): Promise<void> {
     const sess = this.requireSession();
-    const params = new URLSearchParams({
+    const query = encodeQuery({
       ids: trackIds.join(","),
       userId: sess.userId
     });
     await this.requestJSON<void>(
       sess.serverURL,
-      `/Playlists/${playlistId}/Items?${params.toString()}`,
+      `/Playlists/${playlistId}/Items?${query}`,
       { method: "POST" },
       sess.accessToken
     );
@@ -380,10 +389,10 @@ export class JellyfinMusicServer implements MusicServer {
 
   async removeItemsFromPlaylist(playlistId: string, trackIds: string[]): Promise<void> {
     const sess = this.requireSession();
-    const params = new URLSearchParams({ entryIds: trackIds.join(",") });
+    const query = encodeQuery({ entryIds: trackIds.join(",") });
     await this.requestJSON<void>(
       sess.serverURL,
-      `/Playlists/${playlistId}/Items?${params.toString()}`,
+      `/Playlists/${playlistId}/Items?${query}`,
       { method: "DELETE" },
       sess.accessToken
     );
