@@ -5,6 +5,7 @@ import VesperCore
 
 public enum NavSection: Hashable, Sendable {
     case home
+    case stage
     case songs
     case albums
     case artists
@@ -14,12 +15,26 @@ public enum NavSection: Hashable, Sendable {
     case settings
 }
 
+public enum ConnectionRouteMode: String, CaseIterable, Identifiable, Sendable {
+    case auto = "Auto (LAN → Tailscale)"
+    case lanOnly = "LAN Only"
+    case tailscaleOnly = "Tailscale Only"
+
+    public var id: String { rawValue }
+}
+
 @Observable
 @MainActor
 public final class VesperStore {
     // Session & Connection
     public var session: AuthSession?
     public var serverURLInput: String = AppBrand.defaultLanURL
+    public var lanURLConfig: String = AppBrand.defaultLanURL
+    public var tailscaleURLConfig: String = AppBrand.defaultTailscaleURL
+    public var routeMode: ConnectionRouteMode = .auto
+    public var activeRouteLabel: String = "LAN"
+    public var lanProbeStatus: String = "Not tested"
+    public var tailscaleProbeStatus: String = "Not tested"
     public var usernameInput: String = ""
     public var passwordInput: String = ""
     public var serverStatusMessage: String?
@@ -123,6 +138,18 @@ public final class VesperStore {
     }
 
     private func bootstrapFromDisk() async {
+        if let savedLan = await database.getKV(key: "lan_server_url"), !savedLan.isEmpty {
+            lanURLConfig = savedLan
+        }
+        if let savedTs = await database.getKV(key: "tailscale_server_url"), !savedTs.isEmpty {
+            tailscaleURLConfig = savedTs
+        }
+        if let savedMode = await database.getKV(key: "connection_route_mode"),
+           let parsed = ConnectionRouteMode(rawValue: savedMode) {
+            routeMode = parsed
+        }
+        serverURLInput = routeMode == .tailscaleOnly ? tailscaleURLConfig : lanURLConfig
+
         if let savedCapStr = await database.getKV(key: "storage_cap_bytes"), let cap = Int64(savedCapStr) {
             storageCapMB = max(50, Int(cap / (1024 * 1024)))
             _ = try? await downloadManager.setStorageCap(bytes: cap)
@@ -134,12 +161,106 @@ public final class VesperStore {
             self.usernameInput = saved.username
             if saved.isMock, let mock = try? MockMusicServer() {
                 self.server = mock
+                self.activeRouteLabel = "Mock"
+            } else {
+                self.activeRouteLabel = saved.serverURL == tailscaleURLConfig ? "Tailscale" : "LAN"
             }
             await server.restoreSession(saved)
             await restorePlaybackSnapshot()
             if isOnline {
                 await syncNow()
             }
+        }
+    }
+
+    public func saveNetworkConfig() async {
+        let lan = lanURLConfig.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ts = tailscaleURLConfig.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !lan.isEmpty {
+            lanURLConfig = lan
+            try? await database.setKV(key: "lan_server_url", value: lan)
+        }
+        if !ts.isEmpty {
+            tailscaleURLConfig = ts
+            try? await database.setKV(key: "tailscale_server_url", value: ts)
+        }
+        try? await database.setKV(key: "connection_route_mode", value: routeMode.rawValue)
+        serverURLInput = routeMode == .tailscaleOnly ? tailscaleURLConfig : lanURLConfig
+    }
+
+    /// Resolves the best reachable Jellyfin URL according to `routeMode` (Auto tries LAN first, then Tailscale).
+    public func resolvePreferredServerURL() async -> (url: String, routeLabel: String) {
+        let jf = JellyfinMusicServer()
+        switch routeMode {
+        case .lanOnly:
+            return (lanURLConfig, "LAN")
+        case .tailscaleOnly:
+            return (tailscaleURLConfig, "Tailscale")
+        case .auto:
+            if (try? await jf.ping(serverURL: lanURLConfig)) != nil {
+                lanProbeStatus = "Reachable"
+                return (lanURLConfig, "LAN")
+            }
+            lanProbeStatus = "Unreachable"
+            if (try? await jf.ping(serverURL: tailscaleURLConfig)) != nil {
+                tailscaleProbeStatus = "Reachable"
+                return (tailscaleURLConfig, "Tailscale")
+            }
+            tailscaleProbeStatus = "Unreachable"
+            return (lanURLConfig, "LAN")
+        }
+    }
+
+    public func testBothRoutes() async {
+        await saveNetworkConfig()
+        isConnecting = true
+        authErrorMessage = nil
+        serverStatusMessage = nil
+        lanProbeStatus = "Testing…"
+        tailscaleProbeStatus = "Testing…"
+        defer { isConnecting = false }
+
+        let jf = JellyfinMusicServer()
+        var found: (String, String, ServerInfo)? = nil
+
+        do {
+            let info = try await jf.ping(serverURL: lanURLConfig)
+            lanProbeStatus = "Reachable (\(info.serverName) v\(info.version))"
+            found = (lanURLConfig, "LAN", info)
+        } catch {
+            lanProbeStatus = "Unreachable"
+        }
+
+        do {
+            let info = try await jf.ping(serverURL: tailscaleURLConfig)
+            tailscaleProbeStatus = "Reachable (\(info.serverName) v\(info.version))"
+            if found == nil || routeMode == .tailscaleOnly {
+                found = (tailscaleURLConfig, "Tailscale", info)
+            }
+        } catch {
+            tailscaleProbeStatus = "Unreachable"
+        }
+
+        if let (url, label, info) = found {
+            serverURLInput = url
+            activeRouteLabel = label
+            serverStatusMessage = "Active route: \(label) · \(info.serverName) (v\(info.version))"
+            // If already signed in to real Jellyfin, switch active session endpoint seamlessly
+            if let cur = session, !cur.isMock {
+                let updated = AuthSession(
+                    serverURL: url,
+                    userId: cur.userId,
+                    username: cur.username,
+                    accessToken: cur.accessToken,
+                    serverId: cur.serverId,
+                    isMock: false
+                )
+                session = updated
+                try? credentialStore.save(session: updated)
+                await server.restoreSession(updated)
+            }
+        } else {
+            authErrorMessage = "Neither LAN (\(lanURLConfig)) nor Tailscale (\(tailscaleURLConfig)) responded on :8096."
         }
     }
 
@@ -183,14 +304,18 @@ public final class VesperStore {
     }
 
     public func signInWithJellyfin() async {
+        await saveNetworkConfig()
         isConnecting = true
         authErrorMessage = nil
         defer { isConnecting = false }
         let jf = JellyfinMusicServer()
+        let resolved = await resolvePreferredServerURL()
+        serverURLInput = resolved.url
         do {
-            let sess = try await jf.login(serverURL: serverURLInput, username: usernameInput, password: passwordInput)
+            let sess = try await jf.login(serverURL: resolved.url, username: usernameInput, password: passwordInput)
             self.server = jf
             self.session = sess
+            self.activeRouteLabel = resolved.routeLabel
             try? credentialStore.save(session: sess)
             self.passwordInput = ""
             await syncNow()

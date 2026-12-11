@@ -10,59 +10,75 @@ public struct LoginView: View {
 
     public var body: some View {
         ZStack {
-            VesperTheme.bgDeep.ignoresSafeArea()
+            VesperBackdropView(
+                primaryGlow: VesperTheme.accent,
+                secondaryGlow: VesperTheme.accentSecondary,
+                isPlaying: true
+            )
+
             VStack(spacing: 24) {
-                VStack(spacing: 8) {
-                    ZStack {
-                        Circle()
-                            .fill(VesperTheme.accent.opacity(0.16))
-                            .frame(width: 68, height: 68)
-                        Image(systemName: "music.note.tv")
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(VesperTheme.accent)
-                    }
+                VStack(spacing: 10) {
+                    AtelierAstraMark(size: 62)
                     Text(AppBrand.appName)
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .font(.system(size: 34, weight: .semibold, design: .serif))
                         .foregroundStyle(VesperTheme.textPrimary)
-                    Text(AppBrand.tagline)
-                        .font(.subheadline)
+                    Text(AppBrand.tagline.uppercased())
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(2.4)
                         .foregroundStyle(VesperTheme.textSecondary)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("JELLYFIN SERVER")
-                            .font(.caption2.weight(.semibold))
-                            .tracking(1.2)
-                            .foregroundStyle(VesperTheme.textSecondary)
-                        HStack(spacing: 8) {
-                            TextField("http://192.168.0.22:8096", text: $store.serverURLInput)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Ping") {
-                                Task { await store.pingServer() }
+                VStack(alignment: .leading, spacing: 15) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("NETWORK ROUTE (LAN & TAILSCALE)")
+                                .font(.caption2.weight(.bold))
+                                .tracking(1.4)
+                                .foregroundStyle(VesperTheme.textSecondary)
+                            Spacer()
+                            Button("Test Both") {
+                                Task { await store.testBothRoutes() }
                             }
                             .buttonStyle(.bordered)
+                            .controlSize(.small)
                             .disabled(store.isConnecting)
                         }
-                        HStack(spacing: 8) {
-                            Button("LAN (192.168.0.22)") {
-                                store.serverURLInput = AppBrand.defaultLanURL
+
+                        Picker("Route Mode", selection: $store.routeMode) {
+                            ForEach(ConnectionRouteMode.allCases) { mode in
+                                Text(mode.rawValue).tag(mode)
                             }
-                            .buttonStyle(.link)
-                            .font(.caption)
-                            Text("·").foregroundStyle(VesperTheme.textSecondary)
-                            Button("Tailscale (100.79.4.107)") {
-                                store.serverURLInput = AppBrand.defaultTailscaleURL
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .onChange(of: store.routeMode) { _, _ in
+                            Task { await store.saveNetworkConfig() }
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text("LAN")
+                                    .font(.caption2.weight(.bold).monospaced())
+                                    .foregroundStyle(VesperTheme.accent)
+                                    .frame(width: 66, alignment: .leading)
+                                TextField("http://192.168.0.22:8096", text: $store.lanURLConfig)
+                                    .textFieldStyle(.roundedBorder)
                             }
-                            .buttonStyle(.link)
-                            .font(.caption)
+                            HStack(spacing: 8) {
+                                Text("Tailscale")
+                                    .font(.caption2.weight(.bold).monospaced())
+                                    .foregroundStyle(VesperTheme.accentSecondary)
+                                    .frame(width: 66, alignment: .leading)
+                                TextField("http://100.79.4.107:8096", text: $store.tailscaleURLConfig)
+                                    .textFieldStyle(.roundedBorder)
+                            }
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("USERNAME")
-                            .font(.caption2.weight(.semibold))
-                            .tracking(1.2)
+                            .font(.caption2.weight(.bold))
+                            .tracking(1.4)
                             .foregroundStyle(VesperTheme.textSecondary)
                         TextField("Jellyfin username", text: $store.usernameInput)
                             .textFieldStyle(.roundedBorder)
@@ -70,8 +86,8 @@ public struct LoginView: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("PASSWORD")
-                            .font(.caption2.weight(.semibold))
-                            .tracking(1.2)
+                            .font(.caption2.weight(.bold))
+                            .tracking(1.4)
                             .foregroundStyle(VesperTheme.textSecondary)
                         SecureField("Password", text: $store.passwordInput)
                             .textFieldStyle(.roundedBorder)
@@ -105,7 +121,7 @@ public struct LoginView: View {
                                 .fontWeight(.semibold)
                             Spacer()
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 7)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(VesperTheme.accent)
@@ -119,24 +135,23 @@ public struct LoginView: View {
                         HStack {
                             Spacer()
                             Image(systemName: "sparkles")
+                                .foregroundStyle(VesperTheme.accent)
                             Text("Open Demo Library (Mock Server)")
+                                .fontWeight(.medium)
                             Spacer()
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, 5)
                     }
                     .buttonStyle(.bordered)
                     .disabled(store.isConnecting)
                 }
-                .padding(22)
-                .frame(width: 400)
-                .background(VesperTheme.bgSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(VesperTheme.border, lineWidth: 1)
-                )
+                .padding(24)
+                .frame(width: 430)
+                .vesperGlass(cornerRadius: 20, highlighted: false)
+                .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
             }
             .padding(32)
         }
+        .foregroundStyle(VesperTheme.textPrimary)
     }
 }

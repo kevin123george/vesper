@@ -25,10 +25,11 @@ struct VesperApp: App {
                     MainView(store: store)
                 }
             }
-            .frame(minWidth: 960, minHeight: 640)
+            .frame(minWidth: 980, minHeight: 650)
             .preferredColorScheme(.dark)
         }
-        .defaultSize(width: 1180, height: 760)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1220, height: 780)
 
         MenuBarExtra {
             MenuBarPlayerView(store: store) {
@@ -102,6 +103,19 @@ struct VesperApp: App {
         demoStore.showLyricsPanel = false
         demoStore.isOnline = false
         render(MainView(store: demoStore), size: CGSize(width: 1240, height: 780), fileName: "03-offline-downloads.png")
+
+        // 4. Settings (LAN + Tailscale auto-failover config)
+        demoStore.selectedSection = .settings
+        demoStore.isOnline = true
+        demoStore.lanProbeStatus = "Reachable (Umbrel v12)"
+        demoStore.tailscaleProbeStatus = "Reachable (Umbrel v12)"
+        demoStore.activeRouteLabel = "LAN"
+        render(MainView(store: demoStore), size: CGSize(width: 1240, height: 780), fileName: "04-settings-network.png")
+
+        // 5. Horological Now Playing Stage (Solstice-inspired dial + editorial lyrics)
+        demoStore.selectedSection = .stage
+        demoStore.showLyricsPanel = false
+        render(MainView(store: demoStore), size: CGSize(width: 1240, height: 780), fileName: "05-now-playing-stage.png")
 
         exit(0)
     }

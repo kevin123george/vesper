@@ -15,54 +15,61 @@ public struct MenuBarPlayerView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                ArtworkTile(seed: playback.currentTrack?.albumTitle ?? AppBrand.appName, size: 46, cornerRadius: 8)
+                ArtworkTile(seed: playback.currentTrack?.albumTitle ?? AppBrand.appName, size: 48, cornerRadius: 10, showVinylGlint: true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playback.currentTrack?.title ?? "Nothing playing")
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(VesperTheme.textPrimary)
                         .lineLimit(1)
                     Text(playback.currentTrack?.artistName ?? AppBrand.appName)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(VesperTheme.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer()
-                if !store.isOnline {
-                    Image(systemName: "wifi.slash")
-                        .font(.caption)
-                        .foregroundStyle(VesperTheme.danger)
-                }
+                Circle()
+                    .fill(store.isOnline ? VesperTheme.success : VesperTheme.danger)
+                    .frame(width: 7, height: 7)
             }
 
             if playback.currentTrack != nil {
-                ProgressView(value: playback.currentTime, total: max(playback.duration, 1))
-                    .tint(VesperTheme.accent)
+                VStack(spacing: 4) {
+                    ProgressView(value: playback.currentTime, total: max(playback.duration, 1))
+                        .tint(VesperTheme.accent)
+                    HStack {
+                        Text(formatDuration(playback.currentTime)).font(.caption2.monospacedDigit()).foregroundStyle(VesperTheme.textMuted)
+                        Spacer()
+                        Text(formatDuration(playback.duration)).font(.caption2.monospacedDigit()).foregroundStyle(VesperTheme.textMuted)
+                    }
+                }
             }
 
-            HStack(spacing: 16) {
+            HStack(spacing: 20) {
                 Spacer()
                 Button { Task { await playback.previousTrack() } } label: {
-                    Image(systemName: "backward.fill")
+                    Image(systemName: "backward.fill").foregroundStyle(VesperTheme.textPrimary)
                 }.buttonStyle(.plain)
 
                 Button { playback.togglePlayPause() } label: {
                     Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.title)
+                        .font(.system(size: 32))
                         .foregroundStyle(VesperTheme.accent)
                 }.buttonStyle(.plain)
 
                 Button { Task { await playback.nextTrack() } } label: {
-                    Image(systemName: "forward.fill")
+                    Image(systemName: "forward.fill").foregroundStyle(VesperTheme.textPrimary)
                 }.buttonStyle(.plain)
                 Spacer()
             }
 
-            Divider()
+            Divider().overlay(VesperTheme.border)
 
             HStack {
                 Button("Open \(AppBrand.appName)") {
                     openMainWindow()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
+                .tint(VesperTheme.accent)
                 .controlSize(.small)
                 Spacer()
                 Button("Quit") {
@@ -70,10 +77,12 @@ public struct MenuBarPlayerView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(VesperTheme.textSecondary)
             }
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 292)
+        .background(VesperTheme.bgDeep)
+        .preferredColorScheme(.dark)
     }
 }

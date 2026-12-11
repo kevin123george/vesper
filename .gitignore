@@ -8,9 +8,8 @@ macos/.swiftpm/
 mobile/node_modules/
 mobile/.expo/
 mobile/dist/
-mobile/android/app/build/
-mobile/android/.gradle/
-mobile/android/local.properties
+mobile/android/
+mobile/build/
 *.apk
 *.aab
 *.jks

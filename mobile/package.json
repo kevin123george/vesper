@@ -7,7 +7,8 @@
     "start": "bun x --bun expo start",
     "android": "bun x --bun expo run:android",
     "typecheck": "./node_modules/.bin/tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "ios": "expo run:ios"
   },
   "dependencies": {
     "expo": "~53.0.9",
