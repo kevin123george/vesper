@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   Modal,
   Platform,
   ScrollView,
@@ -140,7 +141,7 @@ function AtelierMark({ size = 30 }: { size?: number }) {
 /**
  * Clean, crisp horological vinyl-glass artwork tile (zero messy overlapping blobs).
  */
-function ArtworkTile({
+const ArtworkTile = React.memo(function ArtworkTile({
   seed,
   size = 46,
   radius = 12,
@@ -199,7 +200,124 @@ function ArtworkTile({
       </View>
     </View>
   );
-}
+});
+
+/**
+ * Isolated progress bar leaf component so 500ms playback ticks NEVER re-render the library lists.
+ */
+const PlaybackProgressBar = React.memo(function PlaybackProgressBar({
+  fallbackDuration,
+  layout = "inline"
+}: {
+  fallbackDuration: number;
+  layout?: "inline" | "stacked";
+}) {
+  const progress = useProgress(500);
+  const dur = Math.max(1, progress.duration || fallbackDuration || 1);
+  const pct = Math.min(100, Math.max(0, ((progress.position || 0) / dur) * 100));
+
+  if (layout === "stacked") {
+    return (
+      <View style={{ width: "100%", gap: 6 }}>
+        <View style={styles.progressTrack}>
+          <View style={[styles.progressFill, { width: `${Math.max(2, pct)}%` }]} />
+        </View>
+        <View style={styles.rowBetween}>
+          <Text style={styles.microDim}>{fmtTime(progress.position)}</Text>
+          <Text style={styles.microDim}>{fmtTime(progress.duration || fallbackDuration || 0)}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.row, { width: "100%", maxWidth: 420 }]}>
+      <Text style={styles.microDim}>{fmtTime(progress.position)}</Text>
+      <View style={[styles.progressTrack, { flex: 1 }]}>
+        <View style={[styles.progressFill, { width: `${Math.max(2, pct)}%` }]} />
+      </View>
+      <Text style={styles.microDim}>{fmtTime(progress.duration || fallbackDuration || 0)}</Text>
+    </View>
+  );
+});
+
+const MemoTrackRow = React.memo(function MemoTrackRow({
+  item,
+  index,
+  isCur,
+  isDl,
+  isTablet,
+  isOnline,
+  onPlay,
+  onToggleFavorite,
+  onDownloadOrRemove
+}: {
+  item: Track;
+  index: number;
+  isCur: boolean;
+  isDl: boolean;
+  isTablet: boolean;
+  isOnline: boolean;
+  onPlay: (track: Track) => void;
+  onToggleFavorite: (track: Track) => void;
+  onDownloadOrRemove: (track: Track, isDl: boolean) => void;
+}) {
+  return (
+    <TouchableOpacity
+      style={[styles.trackRow, isCur && styles.trackRowActive]}
+      onPress={() => onPlay(item)}
+    >
+      {isTablet ? (
+        <View style={{ width: 24, alignItems: "center" }}>
+          {isCur ? (
+            <Ionicons name="stats-chart" size={14} color={THEME.accent} />
+          ) : (
+            <Text style={styles.trackNum}>{String(index + 1).padStart(2, "0")}</Text>
+          )}
+        </View>
+      ) : null}
+
+      <ArtworkTile seed={item.albumTitle} size={44} radius={10} />
+
+      <View style={{ flex: 1, gap: 2 }}>
+        <View style={[styles.row, { gap: 6 }]}>
+          <Text style={[styles.trackTitle, isCur && { color: THEME.accent }]} numberOfLines={1}>
+            {item.title}
+          </Text>
+          {item.pairedVideoId ? (
+            <View style={styles.mvBadge}>
+              <Text style={styles.mvBadgeText}>MV</Text>
+            </View>
+          ) : null}
+          {isDl ? <Ionicons name="checkmark-circle" size={14} color={THEME.success} /> : null}
+        </View>
+        <Text style={styles.mutedText} numberOfLines={1}>
+          {item.artistName} · {item.albumTitle}
+        </Text>
+      </View>
+
+      <TouchableOpacity onPress={() => onToggleFavorite(item)} style={styles.iconHit}>
+        <Ionicons
+          name={item.isFavorite ? "heart" : "heart-outline"}
+          size={19}
+          color={item.isFavorite ? THEME.danger : THEME.textSecondary}
+        />
+      </TouchableOpacity>
+      <TouchableOpacity
+        disabled={!isDl && !isOnline}
+        onPress={() => onDownloadOrRemove(item, isDl)}
+        style={[styles.iconHit, !isDl && !isOnline && { opacity: 0.3 }]}
+      >
+        <Ionicons
+          name={isDl ? "trash-outline" : "arrow-down-circle-outline"}
+          size={19}
+          color={isDl ? THEME.textMuted : THEME.textSecondary}
+        />
+      </TouchableOpacity>
+      {isTablet ? <Text style={styles.durationText}>{fmtTime(item.durationSeconds)}</Text> : null}
+    </TouchableOpacity>
+  );
+});
 
 function VideoModal({
   visible,
@@ -300,9 +418,9 @@ function VesperAppContent() {
   const dbRef = useRef<LocalDatabase | null>(null);
   const dmRef = useRef<DownloadManager | null>(null);
   const sleepTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const playRequestIdRef = useRef(0);
 
   const playbackState = usePlaybackState();
-  const progress = useProgress(500);
   const isPlaying = playbackState.state === State.Playing;
 
   useEffect(() => {
@@ -464,7 +582,7 @@ function VesperAppContent() {
     setConnecting(false);
   }
 
-  async function reloadLocal(q: string) {
+  async function reloadLocal(q: string, scanDisk = true) {
     const db = dbRef.current;
     const dm = dmRef.current;
     if (!db) return;
@@ -480,11 +598,15 @@ function VesperAppContent() {
     setPlaylists(pList);
     setDownloads(Object.fromEntries(dList.map((d) => [d.trackId, d])));
     setOutboxCount(outbox.length);
-    if (dm) setUsedBytes(await dm.totalDownloadedBytes());
+    if (scanDisk && dm) setUsedBytes(await dm.totalDownloadedBytes());
   }
 
   useEffect(() => {
-    if (ready) void reloadLocal(search);
+    if (!ready) return;
+    const t = setTimeout(() => {
+      void reloadLocal(search, false);
+    }, search.length === 0 ? 0 : 180);
+    return () => clearTimeout(t);
   }, [search, ready]);
 
   async function handleLoginJellyfin() {
@@ -553,22 +675,23 @@ function VesperAppContent() {
     }
   }
 
-  async function resolveTrackUrl(track: Track): Promise<string | null> {
-    const local = await dmRef.current?.localUriIfCompleted(track);
-    if (local) return local;
+  function resolveTrackUrlFast(track: Track): string | null {
+    const dl = downloads[track.id];
+    if (dl?.status === "completed" && dl.localUri) return dl.localUri;
     if (!isOnline) return null;
     return serverRef.current.audioURL(track.id);
   }
 
   async function playTrack(track: Track, list: Track[] = tracks) {
+    const reqId = ++playRequestIdRef.current;
     const startIndex = Math.max(0, list.findIndex((t) => t.id === track.id));
     setQueue(list);
     setCurrentTrack(track);
     void loadLyricsFor(track);
-    await dbRef.current?.recordTrackPlayed(track.id, Date.now());
-    await dbRef.current?.savePlaybackSnapshot({
-      queueTrackIds: list.map((t) => t.id),
-      currentIndex: startIndex,
+    void dbRef.current?.recordTrackPlayed(track.id, Date.now());
+    void dbRef.current?.savePlaybackSnapshot({
+      queueTrackIds: list.slice(Math.max(0, startIndex - 5), startIndex + 50).map((t) => t.id),
+      currentIndex: Math.min(startIndex, 5),
       positionSeconds: 0,
       isShuffle: false,
       repeatMode
@@ -576,38 +699,44 @@ function VesperAppContent() {
     if (session?.isMock) return;
 
     const authHeaders = serverRef.current.mediaHTTPHeaders?.() ?? {};
-    const resolvedQueue: Array<{
-      id: string;
-      url: string;
-      title: string;
-      artist: string;
-      album: string;
-      duration: number;
-      headers?: Record<string, string>;
-    }> = [];
-    for (const item of list) {
-      const url = await resolveTrackUrl(item);
-      if (url) {
-        resolvedQueue.push({
-          id: item.id,
-          url,
-          title: item.title,
-          artist: item.artistName,
-          album: item.albumTitle,
-          duration: item.durationSeconds,
-          headers: url.startsWith("http") ? authHeaders : undefined
-        });
-      }
-    }
-    if (resolvedQueue.length === 0) {
+    const firstUrl = resolveTrackUrlFast(track);
+    if (!firstUrl) {
       setStatusMsg("Track is not downloaded and device is offline.");
       return;
     }
-    const targetIdx = Math.max(0, resolvedQueue.findIndex((x) => x.id === track.id));
-    await TrackPlayer.reset();
-    await TrackPlayer.add(resolvedQueue);
-    await TrackPlayer.skip(targetIdx);
-    await TrackPlayer.play();
+
+    const toPlayerItem = (item: Track, url: string) => ({
+      id: item.id,
+      url,
+      title: item.title,
+      artist: item.artistName,
+      album: item.albumTitle,
+      duration: item.durationSeconds,
+      headers: url.startsWith("http") ? authHeaders : undefined
+    });
+
+    // Start the tapped track immediately (<200ms) without blocking on 500+ tracks
+    try {
+      await TrackPlayer.reset();
+      if (reqId !== playRequestIdRef.current) return;
+      await TrackPlayer.add([toPlayerItem(track, firstUrl)]);
+      await TrackPlayer.play();
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : "Could not start playback.");
+      return;
+    }
+
+    // Queue next 30 tracks asynchronously in the background for gapless playback
+    const upcoming = list
+      .slice(startIndex + 1, startIndex + 31)
+      .map((item) => {
+        const url = resolveTrackUrlFast(item);
+        return url ? toPlayerItem(item, url) : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    if (upcoming.length > 0 && reqId === playRequestIdRef.current) {
+      void TrackPlayer.add(upcoming).catch(() => {});
+    }
   }
 
   async function loadLyricsFor(track: Track) {
@@ -627,8 +756,10 @@ function VesperAppContent() {
 
   async function handleSwitchToVideo() {
     if (!isOnline || !currentTrack?.pairedVideoId) return;
-    const pos = progress.position || 0;
+    let pos = 0;
     try {
+      const prog = await TrackPlayer.getProgress();
+      pos = prog.position || 0;
       await TrackPlayer.pause();
     } catch {}
     const url = serverRef.current.videoURL(
@@ -751,9 +882,30 @@ function VesperAppContent() {
     () => tracks.filter((t) => downloads[t.id]?.status === "completed"),
     [tracks, downloads]
   );
+  const tracksByAlbumId = useMemo(() => {
+    const map: Record<string, Track[]> = {};
+    for (const t of tracks) {
+      if (t.albumId) {
+        if (!map[t.albumId]) map[t.albumId] = [];
+        map[t.albumId].push(t);
+      }
+    }
+    return map;
+  }, [tracks]);
   const mvCount = useMemo(() => tracks.filter((t) => Boolean(t.pairedVideoId)).length, [tracks]);
   const capBytes = capMB * 1024 * 1024;
   const usageRatio = capBytes > 0 ? Math.min(1, usedBytes / capBytes) : 0;
+
+  const handleRowDownloadOrRemove = useCallback(
+    (item: Track, isDl: boolean) => {
+      if (isDl) {
+        void dmRef.current?.removeDownload(item.id, item.fileExtension).then(() => reloadLocal(search));
+      } else {
+        void handleDownloadTrack(item);
+      }
+    },
+    [search, isOnline, session]
+  );
 
   if (!ready) {
     return (
@@ -901,78 +1053,24 @@ function VesperAppContent() {
   // MARK: - Modern Track Row & Album Card
 
   function renderTrackRow(item: Track, index: number, list: Track[]) {
-    const isCur = currentTrack?.id === item.id;
-    const isDl = downloads[item.id]?.status === "completed";
     return (
-      <TouchableOpacity
+      <MemoTrackRow
         key={item.id}
-        style={[styles.trackRow, isCur && styles.trackRowActive]}
-        onPress={() => void playTrack(item, list)}
-      >
-        {isTablet ? (
-          <View style={{ width: 24, alignItems: "center" }}>
-            {isCur ? (
-              <Ionicons name="stats-chart" size={14} color={THEME.accent} />
-            ) : (
-              <Text style={styles.trackNum}>{String(index + 1).padStart(2, "0")}</Text>
-            )}
-          </View>
-        ) : null}
-
-        <ArtworkTile seed={item.albumTitle} size={44} radius={10} />
-
-        <View style={{ flex: 1, gap: 2 }}>
-          <View style={[styles.row, { gap: 6 }]}>
-            <Text style={[styles.trackTitle, isCur && { color: THEME.accent }]} numberOfLines={1}>
-              {item.title}
-            </Text>
-            {item.pairedVideoId ? (
-              <View style={styles.mvBadge}>
-                <Text style={styles.mvBadgeText}>MV</Text>
-              </View>
-            ) : null}
-            {isDl ? (
-              <Ionicons name="checkmark-circle" size={14} color={THEME.success} />
-            ) : null}
-          </View>
-          <Text style={styles.mutedText} numberOfLines={1}>
-            {item.artistName} · {item.albumTitle}
-          </Text>
-        </View>
-
-        <TouchableOpacity onPress={() => void toggleFavorite(item)} style={styles.iconHit}>
-          <Ionicons
-            name={item.isFavorite ? "heart" : "heart-outline"}
-            size={19}
-            color={item.isFavorite ? THEME.danger : THEME.textSecondary}
-          />
-        </TouchableOpacity>
-        <TouchableOpacity
-          disabled={!isDl && !isOnline}
-          onPress={() =>
-            isDl
-              ? void dmRef.current
-                  ?.removeDownload(item.id, item.fileExtension)
-                  .then(() => reloadLocal(search))
-              : void handleDownloadTrack(item)
-          }
-          style={[styles.iconHit, !isDl && !isOnline && { opacity: 0.3 }]}
-        >
-          <Ionicons
-            name={isDl ? "trash-outline" : "arrow-down-circle-outline"}
-            size={19}
-            color={isDl ? THEME.textMuted : THEME.textSecondary}
-          />
-        </TouchableOpacity>
-        {isTablet ? (
-          <Text style={styles.durationText}>{fmtTime(item.durationSeconds)}</Text>
-        ) : null}
-      </TouchableOpacity>
+        item={item}
+        index={index}
+        isCur={currentTrack?.id === item.id}
+        isDl={downloads[item.id]?.status === "completed"}
+        isTablet={isTablet}
+        isOnline={isOnline}
+        onPlay={(t) => void playTrack(t, list)}
+        onToggleFavorite={(t) => void toggleFavorite(t)}
+        onDownloadOrRemove={handleRowDownloadOrRemove}
+      />
     );
   }
 
   function renderAlbumCard(album: Album, cardWidth?: number) {
-    const albumTracks = tracks.filter((t) => t.albumId === album.id);
+    const albumTracks = tracksByAlbumId[album.id] ?? [];
     const tileSize = cardWidth ? Math.max(118, cardWidth - 24) : 138;
     return (
       <View key={album.id} style={[styles.albumCard, { width: cardWidth ?? 162 }]}>
@@ -1213,56 +1311,87 @@ function VesperAppContent() {
     }
 
     if (tab === "albums") {
+      const cols = isWideTablet ? 4 : isTablet ? 3 : 2;
+      const cardW = isTablet ? 186 : Math.max(150, Math.floor((width - 44) / 2));
       return (
-        <ScrollView contentContainerStyle={styles.scrollBody}>
-          <Text style={styles.pageTitle}>Albums</Text>
-          <View style={styles.albumGrid}>
-            {albums.map((al) => renderAlbumCard(al, isTablet ? 192 : 164))}
-          </View>
-        </ScrollView>
+        <FlatList
+          key={`albums-cols-${cols}`}
+          data={albums}
+          numColumns={cols}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.scrollBody}
+          columnWrapperStyle={{ gap: 12 }}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews
+          ListHeaderComponent={<Text style={styles.pageTitle}>Albums ({albums.length})</Text>}
+          renderItem={({ item }) => renderAlbumCard(item, cardW)}
+        />
       );
     }
 
     if (tab === "downloads") {
       return (
-        <ScrollView contentContainerStyle={styles.scrollBody}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.pageTitle}>Offline Audio</Text>
-            <Text style={styles.monoText}>
-              {fmtBytes(usedBytes)} / {capMB >= 1024 ? `${(capMB / 1024).toFixed(1)} GB` : `${capMB} MB`}
-            </Text>
-          </View>
-          <View style={styles.glassCard}>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${Math.max(4, usageRatio * 100)}%` }]} />
+        <FlatList
+          data={downloadedTracks}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.scrollBody}
+          initialNumToRender={14}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews
+          ListHeaderComponent={
+            <View style={{ gap: 12 }}>
+              <View style={styles.rowBetween}>
+                <Text style={styles.pageTitle}>Offline Audio</Text>
+                <Text style={styles.monoText}>
+                  {fmtBytes(usedBytes)} / {capMB >= 1024 ? `${(capMB / 1024).toFixed(1)} GB` : `${capMB} MB`}
+                </Text>
+              </View>
+              <View style={styles.glassCard}>
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressFill, { width: `${Math.max(4, usageRatio * 100)}%` }]} />
+                </View>
+                <Text style={styles.mutedText}>
+                  {downloadedTracks.length} downloaded tracks ready for airplane mode. Pinned favourites & playlists are never evicted.
+                </Text>
+              </View>
             </View>
-            <Text style={styles.mutedText}>
-              {downloadedTracks.length} downloaded tracks ready for airplane mode. Pinned favourites & playlists are never evicted.
-            </Text>
-          </View>
-          {downloadedTracks.length === 0 ? (
+          }
+          ListEmptyComponent={
             <Text style={[styles.mutedText, { marginTop: 18 }]}>
               Tap the download icon on any track to save original audio offline.
             </Text>
-          ) : (
-            downloadedTracks.map((t, i) => renderTrackRow(t, i, downloadedTracks))
-          )}
-        </ScrollView>
+          }
+          renderItem={({ item, index }) => renderTrackRow(item, index, downloadedTracks)}
+        />
       );
     }
 
     if (tab === "songs") {
       return (
-        <ScrollView contentContainerStyle={styles.scrollBody}>
-          <Text style={styles.pageTitle}>
-            {search.trim() ? `Results for "${search.trim()}"` : "All Songs"}
-          </Text>
-          {tracks.map((t, i) => renderTrackRow(t, i, tracks))}
-        </ScrollView>
+        <FlatList
+          data={tracks}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.scrollBody}
+          initialNumToRender={14}
+          maxToRenderPerBatch={12}
+          windowSize={5}
+          removeClippedSubviews
+          ListHeaderComponent={
+            <Text style={styles.pageTitle}>
+              {search.trim() ? `Results for "${search.trim()}" (${tracks.length})` : `All Songs (${tracks.length})`}
+            </Text>
+          }
+          renderItem={({ item, index }) => renderTrackRow(item, index, tracks)}
+        />
       );
     }
 
-    // Home Studio View
+    // Home Studio View (lightweight preview so opening Home is instant even with 500+ tracks)
+    const homeAlbums = albums.slice(0, 10);
+    const homeTracks = tracks.slice(0, 20);
     return (
       <ScrollView contentContainerStyle={styles.scrollBody}>
         {spotlight ? (
@@ -1343,26 +1472,32 @@ function VesperAppContent() {
           </View>
         ) : null}
 
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionSerif}>Albums</Text>
-          <Text style={styles.microDim}>{albums.length} collections</Text>
-        </View>
+        {homeAlbums.length > 0 ? (
+          <>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionSerif}>Albums</Text>
+              <TouchableOpacity onPress={() => setTab("albums")}>
+                <Text style={{ color: THEME.accent, fontSize: 12, fontWeight: "700" }}>
+                  {albums.length > homeAlbums.length ? `See All ${albums.length} →` : `${albums.length} collections`}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
-        {isTablet ? (
-          <View style={styles.albumGrid}>
-            {albums.map((al) => renderAlbumCard(al, isWideTablet ? 190 : 170))}
-          </View>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-            {albums.map((al) => renderAlbumCard(al))}
-          </ScrollView>
-        )}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+              {homeAlbums.map((al) => renderAlbumCard(al))}
+            </ScrollView>
+          </>
+        ) : null}
 
         <View style={[styles.sectionHeader, { marginTop: 6 }]}>
           <Text style={styles.sectionSerif}>Tracks</Text>
-          <Text style={styles.microDim}>{tracks.length} songs</Text>
+          <TouchableOpacity onPress={() => setTab("songs")}>
+            <Text style={{ color: THEME.accent, fontSize: 12, fontWeight: "700" }}>
+              {tracks.length > homeTracks.length ? `See All ${tracks.length} →` : `${tracks.length} songs`}
+            </Text>
+          </TouchableOpacity>
         </View>
-        {tracks.map((t, i) => renderTrackRow(t, i, tracks))}
+        {homeTracks.map((t, i) => renderTrackRow(t, i, tracks))}
       </ScrollView>
     );
   }
@@ -1408,9 +1543,9 @@ function VesperAppContent() {
           </View>
         ) : null}
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }}>
-          {inspectorMode === "lyrics" ? (
-            lyrics.length === 0 ? (
+        {inspectorMode === "lyrics" ? (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }}>
+            {lyrics.length === 0 ? (
               <Text style={styles.mutedText}>No lyrics cached for this track.</Text>
             ) : (
               lyrics.map((l, idx) => (
@@ -1424,13 +1559,21 @@ function VesperAppContent() {
                   {l.text}
                 </Text>
               ))
-            )
-          ) : (
-            queue.map((qTrack, idx) => {
+            )}
+          </ScrollView>
+        ) : (
+          <FlatList
+            style={{ flex: 1 }}
+            data={queue}
+            keyExtractor={(qTrack, idx) => `${qTrack.id}-${idx}`}
+            contentContainerStyle={{ gap: 8, paddingTop: 4 }}
+            initialNumToRender={16}
+            maxToRenderPerBatch={12}
+            windowSize={5}
+            renderItem={({ item: qTrack, index: idx }) => {
               const active = qTrack.id === currentTrack?.id;
               return (
                 <TouchableOpacity
-                  key={`${qTrack.id}-${idx}`}
                   style={[styles.queueRow, active && styles.trackRowActive]}
                   onPress={() => void playTrack(qTrack, queue)}
                 >
@@ -1447,9 +1590,9 @@ function VesperAppContent() {
                   </View>
                 </TouchableOpacity>
               );
-            })
-          )}
-        </ScrollView>
+            }}
+          />
+        )}
       </View>
     );
   }
@@ -1637,30 +1780,10 @@ function VesperAppContent() {
                   />
                 </TouchableOpacity>
               </View>
-              <View style={[styles.row, { width: "100%", maxWidth: 420 }]}>
-                <Text style={styles.microDim}>{fmtTime(progress.position)}</Text>
-                <View style={[styles.progressTrack, { flex: 1 }]}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      {
-                        width: `${Math.min(
-                          100,
-                          Math.max(
-                            4,
-                            ((progress.position || 0) /
-                              Math.max(1, progress.duration || currentTrack?.durationSeconds || 1)) *
-                              100
-                          )
-                        )}%`
-                      }
-                    ]}
-                  />
-                </View>
-                <Text style={styles.microDim}>
-                  {fmtTime(progress.duration || currentTrack?.durationSeconds || 0)}
-                </Text>
-              </View>
+              <PlaybackProgressBar
+                fallbackDuration={currentTrack?.durationSeconds || 0}
+                layout="inline"
+              />
             </View>
 
             <View style={[styles.row, { gap: 8 }]}>
@@ -1843,17 +1966,10 @@ function VesperAppContent() {
               </Text>
             </View>
 
-            <View style={{ width: "100%", gap: 6 }}>
-              <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: "28%" }]} />
-              </View>
-              <View style={styles.rowBetween}>
-                <Text style={styles.microDim}>{fmtTime(progress.position)}</Text>
-                <Text style={styles.microDim}>
-                  {fmtTime(progress.duration || currentTrack?.durationSeconds || 0)}
-                </Text>
-              </View>
-            </View>
+            <PlaybackProgressBar
+              fallbackDuration={currentTrack?.durationSeconds || 0}
+              layout="stacked"
+            />
 
             <View style={[styles.row, { gap: 28 }]}>
               <TouchableOpacity onPress={() => void TrackPlayer.skipToPrevious().catch(() => {})}>

@@ -14,14 +14,14 @@ function withCleartextTraffic(config) {
 const baseConfig = {
   name: brand.appName,
   slug: brand.appName.toLowerCase(),
-  version: "1.0.2",
+  version: "1.0.3",
   orientation: "default",
   userInterfaceStyle: "dark",
   backgroundColor: "#090C13",
   newArchEnabled: false,
   android: {
     package: brand.androidPackage,
-    versionCode: 3,
+    versionCode: 4,
     adaptiveIcon: {
       backgroundColor: "#090C13"
     },

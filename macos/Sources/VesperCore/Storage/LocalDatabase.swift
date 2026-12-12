@@ -187,7 +187,7 @@ public actor LocalDatabase {
         DELETE FROM tracks WHERE id LIKE 'tr-%';
         DELETE FROM albums WHERE id LIKE 'alb-%';
         DELETE FROM artists WHERE id LIKE 'art-%';
-        DELETE FROM music_videos WHERE id LIKE 'mv-%';
+        DELETE FROM music_videos WHERE id LIKE 'mv-%' OR id LIKE 'vid-tr-%';
         DELETE FROM lyrics WHERE track_id LIKE 'tr-%';
         DELETE FROM downloads WHERE track_id LIKE 'tr-%';
         COMMIT;
